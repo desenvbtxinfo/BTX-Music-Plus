@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b0d17">
+<title>BTX Music +</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header>
+  <div class="brand"><img src="icons/icon-192.png" alt=""><span><b>BTX</b> Music <b>+</b></span></div>
+</header>
+<main id="view"></main>
+
+<div id="mini" hidden>
+  <div class="bar"><i id="miniBar"></i></div>
+  <button class="mini-info" data-act="openPlayer"><span class="art" id="miniArt"></span>
+    <span class="txt"><b id="miniTitle"></b><small id="miniArtist"></small></span></button>
+  <button class="ic" data-act="toggle" data-play aria-label="Tocar ou pausar"></button>
+  <button class="ic" data-act="next" data-icon="next" aria-label="Próxima"></button>
+</div>
+
+<nav>
+  <button data-tab="home" data-icon="home"><span>Início</span></button>
+  <button data-tab="search" data-icon="search"><span>Buscar</span></button>
+  <button data-tab="download" data-icon="download" id="navDownload" hidden><span>Baixar</span></button>
+  <button data-tab="library" data-icon="library"><span>Biblioteca</span></button>
+  <button data-tab="settings" data-icon="cloud"><span>Fontes</span></button>
+</nav>
+
+<section id="player" aria-label="Tocando agora">
+  <div class="p-top"><button class="ic" data-act="closePlayer" data-icon="down" aria-label="Fechar"></button>
+    <span id="pSource"></span><button class="ic" data-act="queue" data-icon="queue" aria-label="Fila"></button></div>
+  <div class="art big" id="pArt"></div>
+  <div class="p-meta"><div class="txt"><h2 id="pTitle"></h2><p id="pArtist"></p></div>
+    <button class="ic" id="pFav" data-act="favCurrent" data-icon="heart" aria-label="Curtir"></button></div>
+  <input type="range" id="seek" min="0" max="1000" value="0" aria-label="Posição">
+  <div class="times"><span id="tNow">0:00</span><span id="tDur">0:00</span></div>
+  <div class="controls">
+    <button class="ic" id="bShuffle" data-act="shuffle" data-icon="shuffle" aria-label="Aleatório"></button>
+    <button class="ic" data-act="prev" data-icon="prev" aria-label="Anterior"></button>
+    <button class="ic play" data-act="toggle" data-play aria-label="Tocar ou pausar"></button>
+    <button class="ic" data-act="next" data-icon="next" aria-label="Próxima"></button>
+    <button class="ic" id="bRepeat" data-act="repeat" data-icon="repeat" aria-label="Repetir"><em id="repeatBadge"></em></button>
+  </div>
+  <div class="skips"><button class="btn" data-act="back15">« 15 s</button><span id="repeatLabel">Repetição desligada</span><button class="btn" data-act="skip15">15 s »</button></div>
+</section>
+
+<div id="sheet" hidden><div class="sheet-box" id="sheetBox"></div></div>
+<div id="toast" role="status"></div>
+<input type="file" id="pickFiles" accept=".mp3,audio/mpeg" multiple hidden>
+<input type="file" id="pickFolder" webkitdirectory multiple hidden>
+<audio id="audio" preload="auto"></audio>
+
+<script src="config.js"></script>
+<script src="js/db.js"></script>
+<script src="js/id3.js"></script>
+<script src="js/sources.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
