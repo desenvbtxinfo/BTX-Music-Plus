@@ -42,6 +42,9 @@ class MainActivity : Activity() {
     private var askedNotify = false
     private var busy = false
 
+    @Volatile
+    private var updatedForStream = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         instance = this
@@ -186,12 +189,23 @@ class MainActivity : Activity() {
             thread {
                 val result = runCatching {
                     require(url.startsWith("https://"))
-                    Downloader.stream(applicationContext, url, "stream-$requestId")
+                    try {
+                        Downloader.stream(applicationContext, url, "stream-$requestId")
+                    } catch (first: Exception) {
+                        // Uma vez por abertura: atualiza o motor e tenta de novo.
+                        if (busy || updatedForStream) throw first
+                        updatedForStream = true
+                        runCatching { Downloader.update(applicationContext) }
+                        Downloader.stream(applicationContext, url, "stream-$requestId-2")
+                    }
                 }
                 val found = result.getOrNull()
                 val address = JSONObject.quote(found?.url.orEmpty())
                 val title = JSONObject.quote(found?.title.orEmpty())
-                js("window.BTX&&BTX.onStream($requestId,$address,$title)")
+                val error = JSONObject.quote(
+                    (result.exceptionOrNull() as? Exception)?.let { Downloader.describe(it) }.orEmpty()
+                )
+                js("window.BTX&&BTX.onStream($requestId,$address,$title,$error)")
             }
         }
 

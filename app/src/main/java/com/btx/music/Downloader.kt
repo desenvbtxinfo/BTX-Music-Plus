@@ -49,7 +49,7 @@ object Downloader {
         val request = YoutubeDLRequest(url)
         request.addOption("--no-playlist")
         // M4A por HTTPS toca direto no player do Android.
-        request.addOption("-f", "bestaudio[ext=m4a][protocol=https]/bestaudio[protocol=https]")
+        request.addOption("-f", "bestaudio[ext=m4a][protocol=https]/bestaudio[protocol=https]/best[protocol=https][acodec!=none]")
         request.addOption("--dump-single-json")
         val json = JSONObject(YoutubeDL.getInstance().execute(request, processId).out)
         val address = json.optString("url")
