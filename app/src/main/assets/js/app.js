@@ -93,6 +93,7 @@ const views = {
     return `<h1>Baixar MP3</h1><div class="card">
       <input class="field" id="dlUrl" type="url" placeholder="Cole o link do vídeo ou da playlist" value="${esc(dl.url)}" autocomplete="off" autocapitalize="off" spellcheck="false">
       <div class="row-btns"><button class="btn" data-act="dlPaste">Colar link</button><button class="btn primary" data-act="addLink" ${dl.listing ? 'disabled' : ''}>${dl.listing ? 'Lendo o link…' : '➕ Adicionar à biblioteca'}</button></div>
+      <button class="btn wide" data-act="dlNow" ${off}>⬇ Baixar para o celular</button>
       <p class="muted">Música ou playlist: já toca pela internet, sem baixar. Para salvar no celular, toque em ⬇ ou ★ na Biblioteca.</p></div>
       <div class="card"><progress id="dlBar" max="100" value="${dl.percent}"></progress>
       <p class="muted" id="dlPercent">${dl.percent}%</p><p id="dlStatus" role="status">${esc(dl.status || 'Pronto para baixar')}</p></div>
@@ -273,6 +274,7 @@ async function applyScan(list) {
   }
   await attachLinks();
   await mergeLinks();
+  await keepDownloaded();
   if (!startupDone) { startupDone = true; if (!current) await release(tracks.get(user.lastPlayed)); }
   if (tab === 'download') return;
   toast(found.length ? `${found.length} música(s) encontradas no celular` : 'Nenhuma música encontrada no celular');
@@ -401,6 +403,21 @@ async function addAndPlay(url, isList) {
   if (dl.listing) return toast('Aguarde a leitura do link anterior');
   dl.listing = true; dl.listenUrl = url; dl.playAfter = true; render();
   Native.listLink(url);
+}
+function startDownload(url, isList) {
+  closeSheet();
+  if (dl.busy || restoring) return toast('Aguarde o download atual terminar');
+  dl.items = []; dl.list = null; dl.listUrl = url;
+  // Guarda o que já existia: o que surgir deste download fica no celular.
+  dl.before = new Set([...tracks.values()].filter(t => t.device).map(t => String(t.device)));
+  isList ? Native.downloadPlaylist(url) : Native.download(url);
+}
+async function keepDownloaded() {
+  if (!dl.before || dl.busy) return;
+  const before = dl.before; dl.before = null;
+  for (const t of tracks.values()) {
+    if (t.device && t.url && !before.has(String(t.device))) { t.keep = true; delete t.temp; await DB.put('tracks', t); }
+  }
 }
 // Se um link que só era ouvido ganhar arquivo (Baixar MP3), junta os dois registros.
 async function mergeLinks() {
@@ -777,6 +794,16 @@ function fav(id) {
 }
 
 const actions = {
+  dlNow: () => {
+    document.activeElement?.blur();
+    const url = dl.url.trim(), type = linkKind(url);
+    if (!url.startsWith('https://')) return toast('Cole um link que comece com https://');
+    if (type === 'both') return sheet('<b>Este vídeo faz parte de uma playlist</b>' +
+      opt('dlList', url, 'Baixar a playlist (até 100 músicas)') + opt('dlOne', url, 'Baixar só este vídeo'));
+    startDownload(url, type === 'playlist');
+  },
+  dlList: (el, url) => startDownload(url, true),
+  dlOne: (el, url) => startDownload(url, false),
   saveOne: (el, id) => { closeSheet(); saveOne(tracks.get(id)); },
   retryPlay: () => { closeSheet(); retried = null; load(); },
   free: async (el, id) => {

@@ -69,3 +69,4 @@ progress{width:100%;height:10px;accent-color:var(--ac)}
 #saving{position:fixed;left:10px;right:10px;top:calc(8px + env(safe-area-inset-top));z-index:8;background:var(--card);border:1px solid #facc15;border-radius:12px;padding:8px 12px;font-size:13px;pointer-events:none}
 #saving span{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}#saving progress{accent-color:#facc15}
 .row-prog{padding:0 0 8px 62px}.row-prog small{display:block;color:var(--mut);font-size:12px}.row-prog progress{height:6px;accent-color:#facc15}.reason{white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0;user-select:text}
+.btn.wide{display:block;width:100%;margin:4px 0;padding:13px;font-weight:700;border-color:var(--ac)}
