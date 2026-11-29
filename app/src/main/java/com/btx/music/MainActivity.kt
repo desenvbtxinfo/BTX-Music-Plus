@@ -215,6 +215,23 @@ class MainActivity : Activity() {
             }
         }
 
+        // Lê o título de um vídeo para adicionar só o link.
+        @JavascriptInterface
+        fun infoLink(url: String) {
+            thread {
+                val result = JSONObject().put("single", true)
+                try {
+                    require(url.startsWith("https://"))
+                    val video = Downloader.info(applicationContext, url, "info")
+                    val item = JSONObject().put("url", url).put("title", video.title)
+                    result.put("items", JSONArray().put(item))
+                } catch (e: Exception) {
+                    result.put("error", Downloader.describe(e))
+                }
+                js("window.BTX&&BTX.onList($result)")
+            }
+        }
+
         // Baixa de novo uma música que estava só com o link.
         @JavascriptInterface
         fun restore(trackId: String, url: String) = runOnUiThread {

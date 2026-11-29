@@ -88,8 +88,8 @@ const views = {
     const off = dl.busy ? 'disabled' : '';
     return `<h1>Baixar MP3</h1><div class="card">
       <input class="field" id="dlUrl" type="url" placeholder="Cole o link do vídeo ou da playlist" value="${esc(dl.url)}" autocomplete="off" autocapitalize="off" spellcheck="false">
-      <div class="row-btns"><button class="btn" data-act="dlPaste">Colar link</button><button class="btn primary" data-act="listen" ${dl.listing ? 'disabled' : ''}>${dl.listing ? 'Lendo a playlist…' : '▶ Ouvir sem baixar'}</button></div>
-      <p class="muted">Toque na ★ para salvar no celular.</p><div class="row-btns"><button class="btn" data-act="dlStart" ${off}>Baixar MP3 agora</button></div></div>
+      <div class="row-btns"><button class="btn" data-act="dlPaste">Colar link</button><button class="btn primary" data-act="addLink" ${dl.listing ? 'disabled' : ''}>${dl.listing ? 'Lendo o link…' : '➕ Adicionar à biblioteca'}</button></div>
+      <p class="muted">Música ou playlist. Sem baixar, toca por streaming. Toque na ★ para salvar no celular.</p></div>
       <div class="card"><progress id="dlBar" max="100" value="${dl.percent}"></progress>
       <p class="muted" id="dlPercent">${dl.percent}%</p><p id="dlStatus" role="status">${esc(dl.status || 'Pronto para baixar')}</p></div>
       <div class="row-btns">${dl.busy ? '<button class="btn" data-act="dlCancel">Cancelar download</button>' : ''}<button class="btn" data-act="dlUpdate" ${off}>Atualizar motor</button></div>
@@ -352,9 +352,17 @@ function rename(t, title) {
 async function listenOne(url) { playList([await linkTrack(url)]); render(); }
 async function addList(result) {
   dl.listing = false;
-  if (result.error) { dl.status = result.error; toast('Não foi possível ler a playlist'); return render(); }
+  if (result.error) { dl.status = result.error; toast('Não foi possível ler o link'); return render(); }
   const list = [];
-  for (const item of result.items) list.push(await linkTrack(item.url, item.title));
+  for (const item of result.items) {
+    const t = await linkTrack(item.url, item.title || undefined);
+    if (item.title) rename(t, item.title);
+    list.push(t);
+  }
+  if (result.single) {
+    dl.status = `"${list[0].title}" está na biblioteca`;
+    toast(dl.status); return render();
+  }
   let p = user.playlists.find(x => x.url === dl.listenUrl);
   if (!p) {
     let name = result.title, n = 2;
@@ -363,8 +371,24 @@ async function addList(result) {
   }
   for (const t of list) if (!p.ids.includes(t.id)) p.ids.push(t.id);
   await saveUser();
-  dl.status = `${list.length} música(s) na playlist "${p.name}", sem baixar`;
-  playList(list); render();
+  dl.status = `${list.length} música(s) na playlist "${p.name}"`;
+  toast(dl.status); if (dl.playAfter) playList(list); render();
+}
+function addOptions(url, isList) {
+  const extra = isList ? 'data-list="1"' : '';
+  sheet(`<b>${isList ? 'Adicionar playlist (até 100 músicas)' : 'Adicionar música'}</b>` +
+    opt('addOnly', url, '🔗 Só o link, sem baixar', extra) +
+    opt('addPlay', url, '▶ Só o link e ouvir agora', extra) +
+    opt('addDownload', url, '⬇ Adicionar e baixar para o celular', extra) +
+    (user.saveSpace ? '<p class="muted">Modo economia ligado: baixadas sem ★ são apagadas depois de ouvir.</p>' : ''));
+}
+async function addByLink(el, play) {
+  closeSheet();
+  const url = el.dataset.id, isList = !!el.dataset.list;
+  if (!isList && play) return listenOne(url);
+  if (dl.listing) return toast('Aguarde a leitura do link anterior');
+  dl.listing = true; dl.listenUrl = url; dl.playAfter = play; render();
+  isList ? Native.listLink(url) : Native.infoLink(url);
 }
 // Se um link que só era ouvido ganhar arquivo (Baixar MP3), junta os dois registros.
 async function mergeLinks() {
@@ -755,32 +779,27 @@ const actions = {
     toast(`${count} de ${list.length} apagadas: ${mb(bytes)} liberados`); render();
   },
   dlPaste: () => Native.paste(),
-  dlStart: () => {
-    document.activeElement?.blur();
-    if (dl.busy) return;
-    dl.items = [];
-    dl.listUrl = dl.url.trim();
-    const url = dl.url.trim();
-    dl.list = null;
-    const kindOfLink = linkKind(url);
-    if (kindOfLink === 'playlist') return Native.downloadPlaylist(url);
-    if (kindOfLink === 'both') return sheet('<b>Este vídeo faz parte de uma playlist</b>' +
-      opt('dlAll', url, 'Baixar a playlist (até 100 músicas)') + opt('dlOne', url, 'Baixar só este vídeo'));
-    Native.download(url);
-  },
-  dlAll: (el, url) => { closeSheet(); Native.downloadPlaylist(url); },
-  dlOne: (el, url) => { closeSheet(); Native.download(url); },
-  dlCancel: () => Native.cancelDownload(),
-  listen: () => {
+  // Primeiro o que adicionar (vídeo ou playlist), depois como adicionar.
+  addLink: () => {
     document.activeElement?.blur();
     const url = dl.url.trim(), type = linkKind(url);
     if (!url.startsWith('https://')) return toast('Cole um link que comece com https://');
     if (type === 'both') return sheet('<b>Este vídeo faz parte de uma playlist</b>' +
-      opt('listenAll', url, 'Ouvir a playlist') + opt('listenOne', url, 'Ouvir só este vídeo'));
-    return actions[type === 'playlist' ? 'listenAll' : 'listenOne'](null, url);
+      opt('chooseList', url, 'Adicionar a playlist') + opt('chooseOne', url, 'Adicionar só este vídeo'));
+    addOptions(url, type === 'playlist');
   },
-  listenOne: (el, url) => { closeSheet(); return listenOne(url); },
-  listenAll: (el, url) => { closeSheet(); dl.listing = true; dl.listenUrl = url; render(); Native.listLink(url); },
+  chooseList: (el, url) => addOptions(url, true),
+  chooseOne: (el, url) => addOptions(url, false),
+  addOnly: el => addByLink(el, false),
+  addPlay: el => addByLink(el, true),
+  addDownload: el => {
+    closeSheet();
+    if (dl.busy) return toast('Aguarde o download atual terminar');
+    const url = el.dataset.id;
+    dl.items = []; dl.list = null; dl.listUrl = url;
+    el.dataset.list ? Native.downloadPlaylist(url) : Native.download(url);
+  },
+  dlCancel: () => Native.cancelDownload(),
   dlUpdate: () => Native.updateEngine(),
   pickFiles: () => $('#pickFiles').click(),
   pickFolder: () => $('#pickFolder').click(),

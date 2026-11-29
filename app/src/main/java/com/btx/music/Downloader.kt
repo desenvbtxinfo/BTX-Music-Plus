@@ -58,14 +58,14 @@ object Downloader {
     }
 
     /** Lê título e duração de um vídeo, sem baixar. */
-    fun info(context: Context, url: String): Item {
+    fun info(context: Context, url: String, processId: String = "btx"): Item {
         init(context)
-        checkCancelled()
+        if (processId == "btx") checkCancelled()
         val request = YoutubeDLRequest(url)
         request.addOption("--no-playlist")
         request.addOption("--skip-download")
         request.addOption("--dump-single-json")
-        val json = JSONObject(YoutubeDL.getInstance().execute(request, "btx").out)
+        val json = JSONObject(YoutubeDL.getInstance().execute(request, processId).out)
         return Item(url, json.optString("title"), json.optDouble("duration", 0.0))
     }
 
