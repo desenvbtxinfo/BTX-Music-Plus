@@ -180,6 +180,41 @@ class MainActivity : Activity() {
             Library.forget(applicationContext, url)
         }
 
+        // Não usa a fila de downloads: dá para ouvir enquanto outra música baixa.
+        @JavascriptInterface
+        fun stream(requestId: Int, url: String) {
+            thread {
+                val result = runCatching {
+                    require(url.startsWith("https://"))
+                    Downloader.stream(applicationContext, url, "stream-$requestId")
+                }
+                val found = result.getOrNull()
+                val address = JSONObject.quote(found?.url.orEmpty())
+                val title = JSONObject.quote(found?.title.orEmpty())
+                js("window.BTX&&BTX.onStream($requestId,$address,$title)")
+            }
+        }
+
+        // Lê os vídeos de uma playlist para ouvir, sem baixar nada.
+        @JavascriptInterface
+        fun listLink(url: String) {
+            thread {
+                val result = JSONObject()
+                try {
+                    require(url.startsWith("https://"))
+                    val list = Downloader.list(applicationContext, url, "list")
+                    val items = JSONArray()
+                    list.items.forEach {
+                        items.put(JSONObject().put("url", it.url).put("title", it.title))
+                    }
+                    result.put("title", list.title).put("items", items)
+                } catch (e: Exception) {
+                    result.put("error", Downloader.describe(e))
+                }
+                js("window.BTX&&BTX.onList($result)")
+            }
+        }
+
         // Baixa de novo uma música que estava só com o link.
         @JavascriptInterface
         fun restore(trackId: String, url: String) = runOnUiThread {

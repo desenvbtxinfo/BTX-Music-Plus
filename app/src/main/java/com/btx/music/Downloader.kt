@@ -43,6 +43,20 @@ object Downloader {
 
     private fun checkCancelled() = check(!cancelled) { "Cancelado" }
 
+    /** Endereço direto do áudio, para tocar enquanto carrega. Nada é salvo. */
+    fun stream(context: Context, url: String, processId: String): Item {
+        init(context)
+        val request = YoutubeDLRequest(url)
+        request.addOption("--no-playlist")
+        // M4A por HTTPS toca direto no player do Android.
+        request.addOption("-f", "bestaudio[ext=m4a][protocol=https]/bestaudio[protocol=https]")
+        request.addOption("--dump-single-json")
+        val json = JSONObject(YoutubeDL.getInstance().execute(request, processId).out)
+        val address = json.optString("url")
+        check(address.startsWith("https://")) { "Sem áudio para tocar direto" }
+        return Item(address, json.optString("title"), 0.0)
+    }
+
     /** Lê título e duração de um vídeo, sem baixar. */
     fun info(context: Context, url: String): Item {
         init(context)
@@ -56,15 +70,15 @@ object Downloader {
     }
 
     /** Lista os vídeos de uma playlist, sem baixar nada. */
-    fun list(context: Context, url: String): Playlist {
+    fun list(context: Context, url: String, processId: String = "btx"): Playlist {
         init(context)
-        checkCancelled()
+        if (processId == "btx") checkCancelled()
         val request = YoutubeDLRequest(url)
         request.addOption("--yes-playlist")
         request.addOption("--flat-playlist")
         request.addOption("--dump-single-json")
         request.addOption("--playlist-end", MAX_ITEMS.toString())
-        val json = JSONObject(YoutubeDL.getInstance().execute(request, "btx").out)
+        val json = JSONObject(YoutubeDL.getInstance().execute(request, processId).out)
         val entries = json.optJSONArray("entries") ?: error("O link não é de uma playlist")
         val items = (0 until entries.length())
             .mapNotNull { entries.optJSONObject(it) }
@@ -74,6 +88,7 @@ object Downloader {
         return Playlist(json.optString("title").ifBlank { "Playlist baixada" }, items)
     }
 
+    @Synchronized
     private fun init(context: Context) {
         if (ready) return
         YoutubeDL.getInstance().init(context)
