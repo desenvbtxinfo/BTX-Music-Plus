@@ -21,7 +21,15 @@ object Downloader {
         private set
 
     class Saved(val id: Long, val name: String)
-    class Playlist(val title: String, val urls: List<String>)
+    class Item(val url: String, val title: String)
+    class Playlist(val title: String, val items: List<Item>)
+
+    /** Mantém as linhas de erro do motor, que explicam a falha. */
+    fun describe(e: Exception): String {
+        val text = e.message ?: e.javaClass.simpleName
+        val errors = text.lines().filter { it.startsWith("ERROR:") }.joinToString("\n")
+        return errors.ifBlank { text }.takeLast(500)
+    }
 
     fun reset() {
         cancelled = false
@@ -45,11 +53,12 @@ object Downloader {
         request.addOption("--playlist-end", MAX_ITEMS.toString())
         val json = JSONObject(YoutubeDL.getInstance().execute(request, "btx").out)
         val entries = json.optJSONArray("entries") ?: error("O link não é de uma playlist")
-        val urls = (0 until entries.length())
-            .mapNotNull { entries.optJSONObject(it)?.optString("url") }
-            .filter { it.startsWith("https://") }
-        check(urls.isNotEmpty()) { "Nenhum vídeo encontrado na playlist" }
-        return Playlist(json.optString("title").ifBlank { "Playlist baixada" }, urls)
+        val items = (0 until entries.length())
+            .mapNotNull { entries.optJSONObject(it) }
+            .map { Item(it.optString("url"), it.optString("title")) }
+            .filter { it.url.startsWith("https://") }
+        check(items.isNotEmpty()) { "Nenhum vídeo encontrado na playlist" }
+        return Playlist(json.optString("title").ifBlank { "Playlist baixada" }, items)
     }
 
     private fun init(context: Context) {

@@ -62,3 +62,6 @@ progress{width:100%;height:10px;accent-color:var(--ac)}
 .skips{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:12px!important}
 .skips .btn{white-space:nowrap}.skips span{font-size:12px;color:var(--mut);text-align:center}
 .arrow:disabled{opacity:.25}.txt.pad{padding:9px 0}
+.dl-item{padding:10px 0;border-top:1px solid var(--line)}.dl-item b,.dl-item small{display:block;overflow-wrap:anywhere}
+.dl-item small{color:var(--mut)}.dl-item.done small{color:#4ade80}.dl-item.error small{color:#f87171}
+.dl-item p{margin-top:6px;font-size:12px;color:#fca5a5;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}

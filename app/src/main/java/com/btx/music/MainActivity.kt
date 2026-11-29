@@ -164,22 +164,31 @@ class MainActivity : Activity() {
     // Baixa uma música por vez. Uma falha não interrompe as seguintes.
     private fun playlist(url: String): Pair<String, Boolean> {
         val list = Downloader.list(applicationContext, url)
-        val total = list.urls.size
+        val total = list.items.size
+        val titles = JSONArray()
+        list.items.forEachIndexed { i, item -> titles.put(item.title.ifBlank { "Música ${i + 1}" }) }
+        js("window.BTX&&BTX.onItems($titles)")
         val ids = JSONArray()
         var failed = 0
-        for ((index, item) in list.urls.withIndex()) {
+        for ((index, item) in list.items.withIndex()) {
             if (Downloader.cancelled) break
             val label = "Música ${index + 1} de $total"
             report(0, "$label...", true)
+            item(index, "running", 0)
             try {
-                val saved = Downloader.download(applicationContext, item) { percent ->
+                val saved = Downloader.download(applicationContext, item.url) { percent ->
                     report(percent, "$label...", true)
+                    item(index, "running", percent)
                 }
+                item(index, "done", 100)
                 ids.put("device:${saved.id}")
                 // Atualiza a playlist do app a cada música concluída.
                 js("window.BTX&&BTX.onPlaylist(${JSONObject.quote(list.title)},$ids)")
             } catch (e: Exception) {
-                if (!Downloader.cancelled) failed++
+                if (!Downloader.cancelled) {
+                    failed++
+                    item(index, "error", 0, Downloader.describe(e))
+                }
             }
         }
         var summary = "${ids.length()} de $total música(s) salvas"
@@ -187,6 +196,9 @@ class MainActivity : Activity() {
         if (Downloader.cancelled) summary = "Cancelado. $summary"
         return summary to (ids.length() > 0)
     }
+
+    private fun item(index: Int, state: String, percent: Int, detail: String = "") =
+        js("window.BTX&&BTX.onItem($index,'$state',$percent,${JSONObject.quote(detail)})")
 
     private fun report(percent: Int, status: String, running: Boolean) =
         js("window.BTX&&BTX.onDownload($percent,${JSONObject.quote(status)},$running)")
@@ -207,7 +219,7 @@ class MainActivity : Activity() {
                 if (rescan && !Downloader.cancelled) percent = 100
                 done.first
             } catch (e: Exception) {
-                if (Downloader.cancelled) "Download cancelado" else "Erro: ${e.message?.takeLast(300)}"
+                if (Downloader.cancelled) "Download cancelado" else "Erro: ${Downloader.describe(e)}"
             }
             runOnUiThread {
                 busy = false

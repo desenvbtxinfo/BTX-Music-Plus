@@ -26,7 +26,7 @@ let tracks = new Map(), offline = new Set(), user = { favs: [], recent: [], play
 let sorting = false, replayed = false;
 let tab = 'home', libFilter = 'songs', openList = null, query = '', srcFilter = 'all', limit = 150;
 let queue = [], order = [], pos = -1, current = null, shuffle = false, repeat = 'off';
-const dl = { url: '', percent: 0, status: '', busy: false };
+const dl = { url: '', percent: 0, status: '', busy: false, items: [] };
 let objectUrl = null, playToken = 0, shown = [], failures = 0;
 const covers = new Map();
 
@@ -91,6 +91,7 @@ const views = {
       <div class="card"><progress id="dlBar" max="100" value="${dl.percent}"></progress>
       <p class="muted" id="dlPercent">${dl.percent}%</p><p id="dlStatus" role="status">${esc(dl.status || 'Pronto para baixar')}</p></div>
       <div class="row-btns">${dl.busy ? '<button class="btn" data-act="dlCancel">Cancelar download</button>' : ''}<button class="btn" data-act="dlUpdate" ${off}>Atualizar motor</button></div>
+      ${itemList()}
       <p class="muted">Os arquivos vão para Música/BTX e entram na biblioteca. Playlists: até 100 músicas, uma de cada vez, e viram uma playlist na Biblioteca. Mantenha o app aberto durante o download. Baixe apenas conteúdo seu, de licença livre ou autorizado.</p>`;
   },
   library() {
@@ -196,6 +197,17 @@ function seekBy(seconds) {
   audio.currentTime = Math.min(Math.max(audio.currentTime + seconds, 0), audio.duration);
 }
 
+// ---------- Lista do download ----------
+const ITEM_STATE = { waiting: 'Na fila', running: 'Baixando', done: '✔ Salva', error: '✖ Erro', cancelled: 'Não baixada' };
+const itemRow = (i, n) => `<div class="dl-item ${i.state}" id="dli${n}"><b>${n + 1}. ${esc(i.title)}</b>
+  <small>${ITEM_STATE[i.state]}${i.state === 'running' ? ' ' + i.percent + '%' : ''}</small>
+  ${i.state === 'running' ? `<progress max="100" value="${i.percent}"></progress>` : ''}
+  ${i.detail ? `<p>${esc(i.detail)}</p>` : ''}</div>`;
+const itemList = () => {
+  if (!dl.items.length) return '';
+  return `<div class="card"><h3>Músicas da playlist</h3><p class="muted">${dl.items.length} no total</p>${dl.items.map(itemRow).join('')}</div>`;
+};
+
 // ---------- Links ----------
 function linkKind(url) {
   try {
@@ -247,6 +259,17 @@ async function applyScan(list) {
 
 // Chamadas feitas pelo código Android.
 window.BTX = {
+  onItems: titles => {
+    dl.items = titles.map(title => ({ title, state: 'waiting', percent: 0, detail: '' }));
+    if (tab === 'download') render();
+  },
+  onItem: (i, state, percent, detail) => {
+    const item = dl.items[i];
+    if (!item) return;
+    Object.assign(item, { state, percent, detail });
+    const row = $('#dli' + i);
+    if (row) row.outerHTML = itemRow(item, i);
+  },
   // Cria ou atualiza a playlist do app durante o download, na ordem original.
   onPlaylist: (title, ids) => {
     if (!dl.list) {
@@ -262,6 +285,8 @@ window.BTX = {
   onDownload: (percent, status, busy) => {
     const changed = dl.busy !== busy;
     Object.assign(dl, { percent, status, busy });
+    // Ao terminar ou cancelar, nenhuma música fica marcada como pendente.
+    if (!busy) dl.items.forEach(i => { if (i.state === 'waiting' || i.state === 'running') i.state = 'cancelled'; });
     if (tab !== 'download') { if (changed && !busy) toast(status); return; }
     if (changed) return render();
     $('#dlBar').value = percent; $('#dlPercent').textContent = percent + '%'; $('#dlStatus').textContent = status;
@@ -476,6 +501,7 @@ const actions = {
   dlStart: () => {
     document.activeElement?.blur();
     if (dl.busy) return;
+    dl.items = [];
     const url = dl.url.trim();
     dl.list = null;
     const kindOfLink = linkKind(url);
