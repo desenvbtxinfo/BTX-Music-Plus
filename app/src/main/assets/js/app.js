@@ -86,12 +86,12 @@ const views = {
   download() {
     const off = dl.busy ? 'disabled' : '';
     return `<h1>Baixar MP3</h1><div class="card">
-      <input class="field" id="dlUrl" type="url" placeholder="Cole o link do vídeo" value="${esc(dl.url)}" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <input class="field" id="dlUrl" type="url" placeholder="Cole o link do vídeo ou da playlist" value="${esc(dl.url)}" autocomplete="off" autocapitalize="off" spellcheck="false">
       <div class="row-btns"><button class="btn" data-act="dlPaste">Colar link</button><button class="btn primary" data-act="dlStart" ${off}>Baixar MP3</button></div></div>
       <div class="card"><progress id="dlBar" max="100" value="${dl.percent}"></progress>
       <p class="muted" id="dlPercent">${dl.percent}%</p><p id="dlStatus" role="status">${esc(dl.status || 'Pronto para baixar')}</p></div>
-      <div class="row-btns"><button class="btn" data-act="dlUpdate" ${off}>Atualizar motor</button></div>
-      <p class="muted">Os arquivos vão para Música/BTX e entram na biblioteca. Mantenha o app aberto durante o download. Baixe apenas conteúdo seu, de licença livre ou autorizado.</p>`;
+      <div class="row-btns">${dl.busy ? '<button class="btn" data-act="dlCancel">Cancelar download</button>' : ''}<button class="btn" data-act="dlUpdate" ${off}>Atualizar motor</button></div>
+      <p class="muted">Os arquivos vão para Música/BTX e entram na biblioteca. Playlists: até 100 músicas, uma de cada vez, e viram uma playlist na Biblioteca. Mantenha o app aberto durante o download. Baixe apenas conteúdo seu, de licença livre ou autorizado.</p>`;
   },
   library() {
     const chips = [['songs','Músicas'],['artists','Artistas'],['albums','Álbuns'],['playlists','Playlists'],['favs','Curtidas'],['offline','Offline']]
@@ -196,6 +196,15 @@ function seekBy(seconds) {
   audio.currentTime = Math.min(Math.max(audio.currentTime + seconds, 0), audio.duration);
 }
 
+// ---------- Links ----------
+function linkKind(url) {
+  try {
+    const u = new URL(url);
+    if (!u.searchParams.get('list')) return u.pathname.startsWith('/playlist') || u.pathname.includes('/sets/') ? 'playlist' : 'video';
+    return u.searchParams.get('v') || u.hostname === 'youtu.be' ? 'both' : 'playlist';
+  } catch (e) { return 'video'; }
+}
+
 // ---------- Importação e nuvem ----------
 async function importFiles(files) {
   const list = [...files].filter(f => AUDIO_EXT.test(f.name));
@@ -238,6 +247,16 @@ async function applyScan(list) {
 
 // Chamadas feitas pelo código Android.
 window.BTX = {
+  // Cria ou atualiza a playlist do app durante o download, na ordem original.
+  onPlaylist: (title, ids) => {
+    if (!dl.list) {
+      let name = title, n = 2;
+      while (user.playlists.some(p => p.name === name)) name = `${title} (${n++})`;
+      user.playlists.push(dl.list = { name, ids: [] });
+    }
+    // Acrescenta só a música nova, sem desfazer mudanças feitas pelo usuário.
+    dl.list.ids.push(ids[ids.length - 1]); saveUser();
+  },
   onPaste: text => { dl.url = text; const f = $('#dlUrl'); if (f) f.value = text; },
   // Atualiza só os elementos do progresso, sem redesenhar a tela.
   onDownload: (percent, status, busy) => {
@@ -454,7 +473,20 @@ function fav(id) {
 
 const actions = {
   dlPaste: () => Native.paste(),
-  dlStart: () => { document.activeElement?.blur(); Native.download(dl.url.trim()); },
+  dlStart: () => {
+    document.activeElement?.blur();
+    if (dl.busy) return;
+    const url = dl.url.trim();
+    dl.list = null;
+    const kindOfLink = linkKind(url);
+    if (kindOfLink === 'playlist') return Native.downloadPlaylist(url);
+    if (kindOfLink === 'both') return sheet('<b>Este vídeo faz parte de uma playlist</b>' +
+      opt('dlAll', url, 'Baixar a playlist (até 100 músicas)') + opt('dlOne', url, 'Baixar só este vídeo'));
+    Native.download(url);
+  },
+  dlAll: (el, url) => { closeSheet(); Native.downloadPlaylist(url); },
+  dlOne: (el, url) => { closeSheet(); Native.download(url); },
+  dlCancel: () => Native.cancelDownload(),
   dlUpdate: () => Native.updateEngine(),
   pickFiles: () => $('#pickFiles').click(),
   pickFolder: () => $('#pickFolder').click(),

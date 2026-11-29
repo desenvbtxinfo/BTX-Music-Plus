@@ -130,15 +130,27 @@ class MainActivity : Activity() {
         fun download(url: String) = runOnUiThread {
             if (url.startsWith("https://")) {
                 runTask("Baixando...") {
-                    val name = Downloader.download(applicationContext, url) { percent ->
+                    val saved = Downloader.download(applicationContext, url) { percent ->
                         report(percent, "Baixando...", true)
                     }
-                    "Salvo em Música/BTX: $name" to true
+                    "Salvo em Música/BTX: ${saved.name}" to true
                 }
             } else {
                 report(0, "Cole um link que comece com https://", false)
             }
         }
+
+        @JavascriptInterface
+        fun downloadPlaylist(url: String) = runOnUiThread {
+            if (url.startsWith("https://")) {
+                runTask("Lendo a playlist...") { playlist(url) }
+            } else {
+                report(0, "Cole um link que comece com https://", false)
+            }
+        }
+
+        @JavascriptInterface
+        fun cancelDownload() = runOnUiThread { if (busy) Downloader.cancel() }
 
         @JavascriptInterface
         fun updateEngine() = runOnUiThread {
@@ -149,6 +161,33 @@ class MainActivity : Activity() {
         }
     }
 
+    // Baixa uma música por vez. Uma falha não interrompe as seguintes.
+    private fun playlist(url: String): Pair<String, Boolean> {
+        val list = Downloader.list(applicationContext, url)
+        val total = list.urls.size
+        val ids = JSONArray()
+        var failed = 0
+        for ((index, item) in list.urls.withIndex()) {
+            if (Downloader.cancelled) break
+            val label = "Música ${index + 1} de $total"
+            report(0, "$label...", true)
+            try {
+                val saved = Downloader.download(applicationContext, item) { percent ->
+                    report(percent, "$label...", true)
+                }
+                ids.put("device:${saved.id}")
+                // Atualiza a playlist do app a cada música concluída.
+                js("window.BTX&&BTX.onPlaylist(${JSONObject.quote(list.title)},$ids)")
+            } catch (e: Exception) {
+                if (!Downloader.cancelled) failed++
+            }
+        }
+        var summary = "${ids.length()} de $total música(s) salvas"
+        if (failed > 0) summary += ", $failed com erro"
+        if (Downloader.cancelled) summary = "Cancelado. $summary"
+        return summary to (ids.length() > 0)
+    }
+
     private fun report(percent: Int, status: String, running: Boolean) =
         js("window.BTX&&BTX.onDownload($percent,${JSONObject.quote(status)},$running)")
 
@@ -156,6 +195,7 @@ class MainActivity : Activity() {
     private fun runTask(label: String, work: () -> Pair<String, Boolean>) {
         if (busy) return
         busy = true
+        Downloader.reset()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         report(0, label, true)
         thread {
@@ -164,10 +204,10 @@ class MainActivity : Activity() {
             val result = try {
                 val done = work()
                 rescan = done.second
-                if (rescan) percent = 100
+                if (rescan && !Downloader.cancelled) percent = 100
                 done.first
             } catch (e: Exception) {
-                "Erro: ${e.message?.takeLast(300)}"
+                if (Downloader.cancelled) "Download cancelado" else "Erro: ${e.message?.takeLast(300)}"
             }
             runOnUiThread {
                 busy = false

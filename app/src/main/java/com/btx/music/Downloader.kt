@@ -1,5 +1,6 @@
 package com.btx.music
 
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.os.Environment
@@ -7,11 +8,49 @@ import android.provider.MediaStore
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
+import org.json.JSONObject
 import java.io.File
 
 /** Download de MP3. Os métodos são demorados: chamar fora da tela principal. */
 object Downloader {
+    const val MAX_ITEMS = 100
     private var ready = false
+
+    @Volatile
+    var cancelled = false
+        private set
+
+    class Saved(val id: Long, val name: String)
+    class Playlist(val title: String, val urls: List<String>)
+
+    fun reset() {
+        cancelled = false
+    }
+
+    fun cancel() {
+        cancelled = true
+        YoutubeDL.getInstance().destroyProcessById("btx")
+    }
+
+    private fun checkCancelled() = check(!cancelled) { "Cancelado" }
+
+    /** Lista os vídeos de uma playlist, sem baixar nada. */
+    fun list(context: Context, url: String): Playlist {
+        init(context)
+        checkCancelled()
+        val request = YoutubeDLRequest(url)
+        request.addOption("--yes-playlist")
+        request.addOption("--flat-playlist")
+        request.addOption("--dump-single-json")
+        request.addOption("--playlist-end", MAX_ITEMS.toString())
+        val json = JSONObject(YoutubeDL.getInstance().execute(request, "btx").out)
+        val entries = json.optJSONArray("entries") ?: error("O link não é de uma playlist")
+        val urls = (0 until entries.length())
+            .mapNotNull { entries.optJSONObject(it)?.optString("url") }
+            .filter { it.startsWith("https://") }
+        check(urls.isNotEmpty()) { "Nenhum vídeo encontrado na playlist" }
+        return Playlist(json.optString("title").ifBlank { "Playlist baixada" }, urls)
+    }
 
     private fun init(context: Context) {
         if (ready) return
@@ -25,8 +64,9 @@ object Downloader {
         YoutubeDL.getInstance().updateYoutubeDL(context, YoutubeDL.UpdateChannel.STABLE)
     }
 
-    fun download(context: Context, url: String, onProgress: (Int) -> Unit): String {
+    fun download(context: Context, url: String, onProgress: (Int) -> Unit): Saved {
         init(context)
+        checkCancelled()
         val dir = File(context.cacheDir, "rip")
         dir.deleteRecursively()
         check(dir.mkdirs()) { "Não foi possível criar a pasta temporária" }
@@ -43,14 +83,14 @@ object Downloader {
             }
             val mp3 = dir.listFiles()?.firstOrNull { it.extension == "mp3" }
                 ?: error("O MP3 não foi gerado")
-            save(context, mp3)
-            return mp3.name
+            checkCancelled()
+            return Saved(save(context, mp3), mp3.name)
         } finally {
             dir.deleteRecursively()
         }
     }
 
-    private fun save(context: Context, file: File) {
+    private fun save(context: Context, file: File): Long {
         val resolver = context.contentResolver
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, file.name)
@@ -66,5 +106,6 @@ object Downloader {
             resolver.delete(uri, null, null)
             throw e
         }
+        return ContentUris.parseId(uri)
     }
 }
