@@ -35,7 +35,7 @@ function toast(msg) {
   const t = $('#toast'); t.textContent = msg; t.classList.add('show');
   clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 3500);
 }
-const allTracks = () => [...tracks.values()].sort((a, b) => a.title.localeCompare(b.title, 'pt-BR'));
+const allTracks = () => [...tracks.values()].filter(t => !t.wish).sort((a, b) => a.title.localeCompare(b.title, 'pt-BR'));
 const byIds = ids => ids.map(i => tracks.get(i)).filter(Boolean);
 const isFav = id => user.favs.includes(id);
 
@@ -50,7 +50,7 @@ const art = t => `<span class="art" style="${artStyle(t)}">${coverUrl(t) ? '' : 
 // Progresso na própria linha da música.
 const rowProgress = t => restoring?.id === t.id ? `<div class="row-prog" data-prog="${esc(t.id)}"><progress max="100" value="${restoring.percent || 0}"></progress><small>Baixando ${restoring.percent || 0}%</small></div>`
   : pendingSaves.has(t.id) ? '<div class="row-prog"><small>Na fila para baixar</small></div>' : '';
-const subtitle = t => [t.artist || 'Artista desconhecido', t.offloaded ? '☁ só o link' : SRC[t.source], offline.has(t.id) && t.source !== 'local' ? 'offline' : ''].filter(Boolean).join(' • ');
+const subtitle = t => [t.artist || 'Artista desconhecido', t.wish ? '⚠ falta o link' : t.offloaded ? '☁ só o link' : SRC[t.source], offline.has(t.id) && t.source !== 'local' ? 'offline' : ''].filter(Boolean).join(' • ');
 
 // ---------- Telas ----------
 function songList(list) {
@@ -70,7 +70,7 @@ const importButtons = () => Native
 const tiles = (list, removable) => `<div class="grid">${list.map(t => `<div class="tile-box"><button class="tile" data-act="playOne" data-id="${esc(t.id)}">${art(t)}<span class="txt"><b>${esc(t.title)}</b><small>${esc(t.artist || SRC[t.source])}</small></span></button>${removable ? `<button class="tile-x" data-act="addedMenu" data-id="${esc(t.id)}" aria-label="Apagar ${esc(t.title)}">✕</button>` : ''}</div>`).join('')}</div>`;
 const recentlyAdded = () => {
   const dismissed = new Set(user.notRecent || []);
-  return [...tracks.values()].filter(t => !dismissed.has(t.id)).sort((a, b) => b.added - a.added);
+  return [...tracks.values()].filter(t => !t.wish && !dismissed.has(t.id)).sort((a, b) => b.added - a.added);
 };
 
 const views = {
@@ -123,7 +123,7 @@ const views = {
       if (openList !== null && groups.has(openList)) {
         body = `<div class="row-btns"><button class="btn" data-act="back">← Voltar</button><button class="btn primary" data-act="playSeq">Tocar em sequência</button></div><h3>${esc(openList)}</h3>${songList(groups.get(openList))}`;
       } else if (libFilter === 'playlists') {
-        body = '<div class="row-btns"><button class="btn primary" data-act="newList">Nova playlist</button></div>' + collectionRows(user.playlists);
+        body = '<div class="row-btns"><button class="btn primary" data-act="newList">Nova playlist</button><button class="btn" data-act="importList">Importar lista</button></div>' + collectionRows(user.playlists);
       } else {
         const mine = libFilter !== 'albums' ? '' : '<div class="row-btns"><button class="btn primary" data-act="newAlbum">Criar álbum</button></div><h3>Meus álbuns</h3>' +
           collectionRows(user.albums) + '<h3>Das informações das músicas</h3>';
@@ -219,6 +219,69 @@ const itemList = () => {
   if (!dl.items.length) return '';
   return `<div class="card"><h3>Músicas da playlist</h3><p class="muted">${dl.items.length} no total</p>${dl.items.map(itemRow).join('')}</div>`;
 };
+
+// ---------- Importar lista de nomes ----------
+const MAX_LINES = 200;
+function parseLine(line) {
+  const text = line.replace(/^\s*\d{1,3}[.)]\s+/, '').trim();
+  const parts = text.split(/\s+[-–—]\s+/);
+  return parts.length > 1 ? { artist: parts[0], title: parts.slice(1).join(' - ') } : { artist: '', title: text };
+}
+async function importText(name, text) {
+  name = name.trim();
+  const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
+  if (!name) return toast('Dê um nome à playlist');
+  if (!lines.length) return toast('Cole pelo menos uma música');
+  if (lines.some(l => /^https?:\/\//i.test(l))) return toast('Use nomes no formato Artista - Música, não links');
+  if (lines.length > MAX_LINES) return toast(`Use até ${MAX_LINES} linhas por vez`);
+  if (user.playlists.some(p => p.name === name)) return toast('Esse nome já existe');
+  const library = allTracks(), ids = [];
+  let found = 0;
+  for (const [i, line] of lines.entries()) {
+    const song = parseLine(line);
+    // Só aproveita da biblioteca quando artista e título são iguais.
+    const match = song.artist && library.find(t => norm(t.title) === norm(song.title) && norm(t.artist) === norm(song.artist));
+    if (match) { found++; if (!ids.includes(match.id)) ids.push(match.id); continue; }
+    const t = { id: `wish:${Date.now()}:${i}`, source: 'local', wish: true, file: 'link.mp3', size: 0, added: Date.now(),
+      title: song.title, artist: song.artist, album: '' };
+    await DB.put('tracks', t); tracks.set(t.id, t); ids.push(t.id);
+  }
+  user.playlists.push({ name, ids });
+  await saveUser(); closeSheet();
+  tab = 'library'; libFilter = 'playlists'; sorting = false; openList = 'meu:' + (user.playlists.length - 1);
+  render(); toast(`${ids.length} música(s). ${found} já estavam na biblioteca`);
+}
+function wishSheet(t) {
+  sheet(`<b>${esc(t.artist ? t.artist + ' - ' + t.title : t.title)}</b>
+    <p class="muted">Escolha a fonte. Use conteúdo seu, de licença livre ou autorizado.</p>
+    <input class="field" id="wishLink" type="url" placeholder="Cole o link desta música" autocomplete="off" autocapitalize="off">
+    <div class="row-btns">${Native ? '<button class="btn" data-act="wishPaste">Colar link</button>' : ''}<button class="btn primary" data-act="wishSave" data-id="${esc(t.id)}">Usar este link</button></div>` +
+    opt('wishSearch', t.id, '🔎 Procurar no YouTube') + opt('wishPick', t.id, '🎵 Usar uma música da biblioteca') + opt('remove', t.id, 'Remover da lista'));
+}
+// Troca o item sem link por outra música, mantendo a posição nas listas.
+async function replaceTrack(oldId, newId) {
+  const swapId = ids => [...new Set(ids.map(x => x === oldId ? newId : x))];
+  [...user.playlists, ...user.albums].forEach(p => p.ids = swapId(p.ids));
+  user.favs = swapId(user.favs);
+  await DB.del('tracks', oldId); tracks.delete(oldId); await saveUser();
+  if (isFav(newId)) keepFav(tracks.get(newId));
+}
+async function useLink(t, url) {
+  if (!url.startsWith('https://') || linkKind(url) === 'playlist') return toast('Cole o link de uma música, começando com https://');
+  const key = linkKey(url);
+  const same = [...tracks.values()].find(x => x.url && linkKey(x.url) === key);
+  let chosen = t;
+  if (same) { await replaceTrack(t.id, same.id); chosen = same; }
+  else { Object.assign(t, { url, offloaded: true }); delete t.wish; await DB.put('tracks', t); if (isFav(t.id)) keepFav(t); }
+  closeSheet();
+  const c = openCollection(), list = c ? byIds(c.ids) : [chosen];
+  playList(list, Math.max(list.indexOf(chosen), 0));
+  render();
+}
+async function dropOrphans() {
+  const used = new Set([...user.playlists, ...user.albums].flatMap(p => p.ids));
+  for (const t of [...tracks.values()]) if (t.wish && !used.has(t.id)) await removeTrack(t.id, false);
+}
 
 // ---------- Links ----------
 function linkKind(url) {
@@ -531,7 +594,7 @@ window.BTX = {
     }
     saveUser();
   },
-  onPaste: text => { dl.url = text; const f = $('#dlUrl'); if (f) f.value = text; },
+  onPaste: text => { const w = $('#wishLink'); if (w && !$('#sheet').hidden) { w.value = text; return; } dl.url = text; const f = $('#dlUrl'); if (f) f.value = text; },
   // Atualiza só os elementos do progresso, sem redesenhar a tela.
   onDownload: (percent, status, busy) => {
     const changed = dl.busy !== busy;
@@ -614,7 +677,12 @@ function buildOrder(first) {
   }
   pos = order.indexOf(first);
 }
-function playList(list, i = 0) { queue = list.map(t => t.id); failures = 0; buildOrder(i); load(); }
+function playList(list, i = 0) {
+  const start = list[i];
+  list = list.filter(t => !t.wish);
+  if (!list.length) return toast('Essas músicas ainda estão sem link');
+  i = Math.max(list.indexOf(start), 0);
+  queue = list.map(t => t.id); failures = 0; buildOrder(i); load(); }
 
 // Pré-carrega a próxima faixa do Drive para a troca funcionar com a tela bloqueada.
 let ahead = null;
@@ -778,6 +846,7 @@ function newList(list = user.playlists, label = 'playlist') {
 }
 function menu(id) {
   const t = tracks.get(id);
+  if (t.wish) return wishSheet(t);
   sheet(`<b>${esc(t.title)}</b>` + opt('playNext', id, 'Tocar a seguir') + opt('fav', id, isFav(id) ? 'Tirar das favoritas' : 'Favoritar ★') +
     opt('addTo', id, 'Adicionar à playlist') + opt('addToAlbum', id, 'Adicionar ao álbum') +
     (openCollection() && tab === 'library' ? opt('fromList', id, 'Tirar de ' + openCollection().name) : '') +
@@ -844,7 +913,25 @@ const actions = {
   pickFolder: () => $('#pickFolder').click(),
   scan: () => { toast('Procurando músicas…'); Native.scanMusic(); },
   goSources: () => { tab = 'settings'; render(); },
-  play: el => playList(shown.slice(), +el.dataset.i),
+  play: el => {
+    const t = shown[+el.dataset.i];
+    return t.wish ? wishSheet(t) : playList(shown.slice(), +el.dataset.i);
+  },
+  importList: () => sheet(`<b>Importar lista</b>
+    <input class="field" id="impName" placeholder="Nome da playlist" autocomplete="off">
+    <textarea class="field" id="impText" rows="8" placeholder="Uma música por linha:&#10;Artista - Música&#10;Artista - Música"></textarea>
+    <div class="row-btns"><button class="btn primary" data-act="impCreate">Criar playlist</button></div>`),
+  impCreate: () => importText($('#impName').value, $('#impText').value),
+  wishPaste: () => Native.paste(),
+  wishSave: (el, id) => useLink(tracks.get(id), $('#wishLink').value.trim()),
+  wishSearch: (el, id) => {
+    const t = tracks.get(id);
+    const url = 'https://www.youtube.com/results?search_query=' + encodeURIComponent(`${t.artist} ${t.title}`.trim());
+    Native ? Native.openUrl(url) : window.open(url);
+  },
+  wishPick: (el, id) => sheet('<b>Escolha a música da biblioteca</b>' + (allTracks().map(x =>
+    opt('wishUse', id, x.artist ? `${x.artist} - ${x.title}` : x.title, `data-with="${esc(x.id)}"`)).join('') || '<p class="muted">A biblioteca está vazia</p>')),
+  wishUse: async (el, id) => { await replaceTrack(id, el.dataset.with); closeSheet(); render(); },
   playOne: (el, id) => playList([tracks.get(id), ...allTracks().filter(t => t.id !== id)]),
   shuffleAll: () => { shuffle = true; $('#bShuffle').classList.add('on'); const l = allTracks(); playList(l, Math.floor(Math.random() * l.length)); },
   more: () => { limit += 150; tab === 'search' ? ($('#results').innerHTML = results(), paintIcons()) : render(); },
@@ -855,7 +942,7 @@ const actions = {
   newList: () => { if (newList()) render(); },
   delList: () => {
     if (!confirm(`Excluir ${kind()}? As músicas não são apagadas.`)) return;
-    collections().splice(+openList.slice(4), 1); openList = null; saveUser(); render();
+    collections().splice(+openList.slice(4), 1); openList = null; saveUser(); dropOrphans().then(render);
   },
   renameList: () => {
     const c = openCollection(), name = (prompt('Novo nome', c.name) || '').trim();
@@ -928,7 +1015,7 @@ const actions = {
     user.playlists.map((p, i) => opt('addHere', id, p.name, `data-i="${i}"`)).join('')),
   addNew: (el, id) => { const p = newList(); if (p) addToList(p, id); },
   addHere: (el, id) => addToList(user.playlists[+el.dataset.i], id),
-  fromList: (el, id) => { const p = openCollection(); p.ids = p.ids.filter(x => x !== id); saveUser(); closeSheet(); render(); },
+  fromList: (el, id) => { const p = openCollection(); p.ids = p.ids.filter(x => x !== id); saveUser(); closeSheet(); return dropOrphans().then(render); },
   download: (el, id) => { closeSheet(); return download(id); },
   undownload: async (el, id) => { closeSheet(); await DB.del('blobs', id); offline.delete(id); render(); },
   remove: async (el, id) => {
