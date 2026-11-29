@@ -4,6 +4,7 @@ import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
 import android.provider.MediaStore
+import org.json.JSONObject
 import java.text.Normalizer
 import kotlin.math.abs
 
@@ -33,6 +34,10 @@ object Library {
     /** Procura no registro do app. Só vale se o arquivo ainda existir. */
     fun recorded(context: Context, key: String): Downloader.Saved? {
         val value = records(context).getString(key, null) ?: return null
+        // Arquivo apagado para liberar espaço: a música continua na biblioteca pelo link.
+        if (value.startsWith("free|")) {
+            return Downloader.Saved(0, "só o link guardado", freed = value.substringAfter('|'))
+        }
         val id = value.substringBefore('|').toLongOrNull() ?: return null
         val name = value.substringAfter('|')
         context.contentResolver.query(
@@ -42,6 +47,36 @@ object Library {
         }
         records(context).edit().remove(key).apply()
         return null
+    }
+
+    fun forget(context: Context, url: String) = records(context).edit().remove(key(url)).apply()
+
+    /** Links conhecidos, por número do arquivo no Android. */
+    fun links(context: Context): String {
+        val result = JSONObject()
+        for ((key, value) in records(context).all) {
+            val text = value as? String ?: continue
+            if (text.startsWith("free|")) continue
+            val url = if (key.startsWith("yt:")) "https://www.youtube.com/watch?v=" + key.substring(3) else key
+            result.put(
+                text.substringBefore('|'),
+                JSONObject().put("url", url).put("name", text.substringAfter('|'))
+            )
+        }
+        return result.toString()
+    }
+
+    /** Apaga o MP3 e guarda o link. Só apaga se o nome ainda for o mesmo. */
+    fun free(context: Context, trackId: String, mediaId: Long, name: String, url: String): Boolean = try {
+        val uri = ContentUris.withAppendedId(AUDIO, mediaId)
+        val same = context.contentResolver.query(uri, arrayOf("_display_name"), null, null, null)
+            ?.use { it.moveToFirst() && it.getString(0) == name } == true
+        val deleted = same && context.contentResolver.delete(uri, null, null) > 0
+        if (deleted) records(context).edit().putString(key(url), "free|$trackId").apply()
+        deleted
+    } catch (e: SecurityException) {
+        // Arquivo criado por outra instalação: o Android não deixa apagar sem confirmação.
+        false
     }
 
     private fun simple(text: String) = Normalizer.normalize(text, Normalizer.Form.NFKC)

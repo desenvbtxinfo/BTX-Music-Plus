@@ -20,7 +20,7 @@ object Downloader {
     var cancelled = false
         private set
 
-    class Saved(val id: Long, val name: String)
+    class Saved(val id: Long, val name: String, val size: Long = 0, val freed: String? = null)
     class Item(val url: String, val title: String, val seconds: Double)
     class Playlist(val title: String, val items: List<Item>)
 
@@ -106,7 +106,8 @@ object Downloader {
             val mp3 = dir.listFiles()?.firstOrNull { it.extension == "mp3" }
                 ?: error("O MP3 não foi gerado")
             checkCancelled()
-            return Saved(save(context, mp3), mp3.name)
+            val size = mp3.length()
+            return Saved(save(context, mp3), mp3.name, size)
         } finally {
             dir.deleteRecursively()
         }

@@ -10,7 +10,7 @@ const ICONS = {
   play:'<path d="M7 4v16l13-8z" fill="currentColor"/>', pause:'<path d="M8 5v14M16 5v14" stroke-width="4"/>',
   next:'<path d="M5 5v14l11-7z" fill="currentColor"/><path d="M19 5v14"/>', prev:'<path d="M19 5v14L8 12z" fill="currentColor"/><path d="M5 5v14"/>',
   down:'<path d="m6 9 6 6 6-6"/>', queue:'<path d="M4 6h16M4 12h16M4 18h10"/>',
-  heart:'<path d="M12 20S3 15 3 8.500C3 4 9 3 12 7c3-4 9-3 9 1.500C21 15 12 20 12 20z"/>',
+  star:'<path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3l-5.6 2.9 1.1-6.2L3 9.600l6.200-.900z"/>',
   shuffle:'<path d="M3 6h4l10 12h4M3 18h4L17 6h4m-3-3 3 3-3 3m0 6 3 3-3 3"/>',
   repeat:'<path d="M17 3l4 4-4 4M3 12V9a2 2 0 0 1 2-2h16M7 21l-4-4 4-4m14-1v3a2 2 0 0 1-2 2H3"/>',
   more:'<path d="M12 5h.01M12 12h.01M12 19h.01" stroke-width="3.500"/>'
@@ -47,7 +47,7 @@ function coverUrl(t) {
 const hue = s => [...String(s)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 360, 7);
 const artStyle = t => coverUrl(t) ? `background-image:url('${coverUrl(t)}')` : `--h:${hue(t.album || t.title)}`;
 const art = t => `<span class="art" style="${artStyle(t)}">${coverUrl(t) ? '' : '♪'}</span>`;
-const subtitle = t => [t.artist || 'Artista desconhecido', SRC[t.source], offline.has(t.id) && t.source !== 'local' ? 'offline' : ''].filter(Boolean).join(' • ');
+const subtitle = t => [t.artist || 'Artista desconhecido', t.offloaded ? '☁ só o link' : SRC[t.source], offline.has(t.id) && t.source !== 'local' ? 'offline' : ''].filter(Boolean).join(' • ');
 
 // ---------- Telas ----------
 function songList(list) {
@@ -55,6 +55,7 @@ function songList(list) {
   if (!list.length) return '<p class="muted">Nenhuma música aqui ainda.</p>';
   return list.slice(0, limit).map((t, i) => `<div class="song ${current?.id === t.id ? 'current' : ''}">
     <button class="main" data-act="play" data-i="${i}">${art(t)}<span class="txt"><b>${esc(t.title)}</b><small>${esc(subtitle(t))}</small></span></button>
+    <button class="ic star ${isFav(t.id) ? 'on' : ''}" data-act="fav" data-id="${esc(t.id)}" data-icon="star" aria-label="Favoritar" aria-pressed="${isFav(t.id)}"></button>
     <button class="ic" data-act="menu" data-id="${esc(t.id)}" data-icon="more" aria-label="Opções"></button></div>`).join('')
     + (list.length > limit ? '<div class="row-btns"><button class="btn" data-act="more">Mostrar mais</button></div>' : '');
 }
@@ -76,7 +77,7 @@ const views = {
     const favs = byIds(user.favs);
     return `<div class="row-btns" style="margin-top:6px"><button class="btn primary" data-act="shuffleAll">Tocar aleatório</button></div>
       ${recent.length ? '<h3>Ouvir de novo</h3>' + tiles(recent) : ''}${added.length ? `<div class="section-head"><h3>Adicionadas recentemente</h3><button class="btn small" data-act="clearAdded">Limpar tudo</button></div>${tiles(added, true)}` : ''}
-      <h3>Curtidas</h3>${favs.length ? songList(favs.slice(0, 20)) : '<p class="muted">Toque no coração no player para curtir.</p>'}`;
+      <h3>Favoritas</h3>${favs.length ? songList(favs.slice(0, 20)) : '<p class="muted">Toque na estrela de uma música para favoritar.</p>'}`;
   },
   search() {
     const chips = [['all', 'Tudo'], ...Object.entries(SRC)].map(([k, v]) => `<button class="chip ${srcFilter === k ? 'on' : ''}" data-act="src" data-id="${k}">${v}</button>`).join('');
@@ -92,10 +93,15 @@ const views = {
       <p class="muted" id="dlPercent">${dl.percent}%</p><p id="dlStatus" role="status">${esc(dl.status || 'Pronto para baixar')}</p></div>
       <div class="row-btns">${dl.busy ? '<button class="btn" data-act="dlCancel">Cancelar download</button>' : ''}<button class="btn" data-act="dlUpdate" ${off}>Atualizar motor</button></div>
       ${itemList()}
+      <div class="card"><h3>Economizar espaço</h3>
+      <p class="muted">★ Com estrela amarela: fica salva no celular.<br>Sem estrela: depois de ouvir, o MP3 é apagado. A música continua na biblioteca e é baixada de novo quando você tocar.</p>
+      <div class="row-btns"><button class="btn ${user.saveSpace ? 'primary' : ''}" data-act="saveSpace" aria-pressed="${!!user.saveSpace}">Modo economia: ${user.saveSpace ? 'LIGADO' : 'desligado'}</button>
+      <button class="btn" data-act="freeAll">Liberar as sem estrela agora</button></div>
+      <p class="muted">Ouvir de novo exige internet. Se o vídeo sair do ar, não dá para recuperar. Desinstalar o app apaga os links.</p></div>
       <p class="muted">Os arquivos vão para Música/BTX e entram na biblioteca. Playlists: até 100 músicas, uma de cada vez, e viram uma playlist na Biblioteca. Mantenha o app aberto durante o download. Baixe apenas conteúdo seu, de licença livre ou autorizado.</p>`;
   },
   library() {
-    const chips = [['songs','Músicas'],['artists','Artistas'],['albums','Álbuns'],['playlists','Playlists'],['favs','Curtidas'],['offline','Offline']]
+    const chips = [['songs','Músicas'],['artists','Artistas'],['albums','Álbuns'],['playlists','Playlists'],['favs','Favoritas'],['offline','Offline']]
       .map(([k, v]) => `<button class="chip ${libFilter === k ? 'on' : ''}" data-act="lib" data-id="${k}">${v}</button>`).join('');
     let body;
     if (libFilter === 'songs') body = importButtons() + songList(allTracks());
@@ -240,25 +246,85 @@ async function importFiles(files) {
 // Músicas encontradas pelo Android (MediaStore). O arquivo não é copiado.
 async function applyScan(list) {
   const found = list.filter(f => AUDIO_EXT.test(f.file));
-  const hidden = new Set(user.hidden || []), ids = new Set(found.map(f => 'device:' + f.id));
-  for (const t of [...tracks.values()]) if (t.device && !ids.has(t.id)) await removeTrack(t.id, false);
-  for (const f of found) {
-    const id = 'device:' + f.id;
-    if (hidden.has(id)) continue;
-    const old = tracks.get(id), guess = ID3.fromName(f.file);
-    // Se o Android reaproveitar o número para outro arquivo, os dados antigos são descartados.
-    const same = old && old.file === f.file && old.size === f.size;
-    const t = same ? old : { id, source: 'local', device: f.id, file: f.file, size: f.size, added: f.added || Date.now(),
-      title: f.title || guess.title, artist: f.artist || guess.artist || '', album: f.album || '' };
-    if (!same) { await DB.put('tracks', t); covers.delete(id); tracks.set(id, t); }
+  const hidden = new Set(user.hidden || []), byDevice = new Map(found.map(f => [String(f.id), f]));
+  for (const t of [...tracks.values()]) {
+    if (!t.device) continue;
+    const f = byDevice.get(String(t.device));
+    if (f && f.file === t.file && f.size === t.size) continue;
+    // Sumiu do celular: com link, fica na biblioteca; sem link, sai.
+    if (t.url) await markFreed(t); else await removeTrack(t.id, false);
   }
+  const known = new Map([...tracks.values()].filter(t => t.device).map(t => [String(t.device), t]));
+  for (const f of found) {
+    if (known.has(String(f.id))) continue;
+    let id = 'device:' + f.id;
+    if (hidden.has(id)) continue;
+    // O Android pode reaproveitar o número de um arquivo apagado.
+    if (tracks.get(id)?.url) id += ':' + f.added;
+    const guess = ID3.fromName(f.file);
+    const t = { id, source: 'local', device: f.id, file: f.file, size: f.size, added: f.added || Date.now(),
+      title: f.title || guess.title, artist: f.artist || guess.artist || '', album: f.album || '' };
+    await DB.put('tracks', t); covers.delete(id); tracks.set(id, t);
+  }
+  await attachLinks();
+  if (!startupDone) { startupDone = true; if (!current) await release(tracks.get(user.lastPlayed)); }
   if (tab === 'download') return;
   toast(found.length ? `${found.length} música(s) encontradas no celular` : 'Nenhuma música encontrada no celular');
   render();
 }
 
+// ---------- Economia de espaço ----------
+async function attachLinks() {
+  const links = JSON.parse(Native?.links?.() || '{}');
+  for (const t of tracks.values()) {
+    const link = t.device && links[t.device];
+    if (link && link.name === t.file && t.url !== link.url) { t.url = link.url; await DB.put('tracks', t); }
+  }
+}
+// Música com estrela nunca é apagada. Sem link (não baixada pelo app) também não.
+const canFree = t => !!(Native && t?.device && t.url && !isFav(t.id));
+async function markFreed(t) { delete t.device; t.offloaded = true; await DB.put('tracks', t); }
+async function freeTrack(t) {
+  if (!canFree(t) || !Native.freeSpace(t.id, String(t.device), t.file, t.url)) return false;
+  await markFreed(t); return true;
+}
+// Modo economia: depois de ouvir, a música sem estrela fica só com o link.
+async function release(t) {
+  if (!user.saveSpace || !t || (current === t && !audio.paused && !audio.ended)) return;
+  if (await freeTrack(t)) refreshList();
+}
+// Baixa para ficar no celular quando a música ganha estrela.
+async function keepFav(t) {
+  if (!t?.offloaded || !isFav(t.id)) return;
+  toast('Baixando para guardar no celular…');
+  try { await restoreTrack(t); toast('Salva no celular'); }
+  catch (e) { toast('Não foi possível salvar agora. Use "Baixar de novo" no menu'); }
+}
+const mb = bytes => (bytes / 1048576).toFixed(1).replace('.', ',') + ' MB';
+
+// Pede ao Android para baixar de novo e espera o arquivo.
+let restoring = null, startupDone = false;
+function restoreTrack(t) {
+  if (restoring) return restoring.id === t.id ? restoring.promise : Promise.reject(new Error('Aguarde o download atual terminar'));
+  const job = restoring = { id: t.id };
+  job.promise = new Promise((ok, no) => { job.ok = ok; job.no = no; });
+  Native.restore(t.id, t.url);
+  return job.promise;
+}
+async function restored(id, device, file, size) {
+  const job = restoring, t = tracks.get(id);
+  if (t) { Object.assign(t, { device, file, size }); delete t.offloaded; await DB.put('tracks', t); }
+  if (job?.id === id) { restoring = null; t ? job.ok() : job.no(new Error('Música removida da biblioteca')); }
+  if (tab !== 'download') render();
+}
+
 // Chamadas feitas pelo código Android.
 window.BTX = {
+  onRestored: (id, device, file, size) => restored(id, device, file, size).catch(() => toast('Erro ao salvar a música')),
+  onRestoreFailed: (id, reason) => {
+    if (restoring?.id !== id) return;
+    const job = restoring; restoring = null; job.no(new Error(reason));
+  },
   onItems: titles => {
     dl.items = titles.map(title => ({ title, state: 'waiting', percent: 0, detail: '' }));
     if (tab === 'download') render();
@@ -350,6 +416,8 @@ async function download(id) {
 }
 
 async function removeTrack(id, redraw = true) {
+  const gone = tracks.get(id);
+  if (gone?.offloaded && gone.url) Native?.forget(gone.url);
   await DB.del('tracks', id); await DB.del('blobs', id);
   tracks.delete(id); offline.delete(id);
   user.favs = user.favs.filter(x => x !== id); user.recent = user.recent.filter(x => x !== id);
@@ -381,9 +449,15 @@ function prefetch() {
 async function load() {
   const t = tracks.get(queue[order[pos]]);
   if (!t) return;
-  const token = ++playToken;
+  const token = ++playToken, previous = current;
   current = t; replayed = false; audio.pause(); audio.removeAttribute('src'); updatePlayer();
+  if (previous && previous !== t) release(previous);
   try {
+    if (t.offloaded) {
+      toast('Baixando de novo. Precisa de internet…');
+      await restoreTrack(t);
+      if (token !== playToken) return;
+    }
     let blob = offline.has(t.id) ? await DB.get('blobs', t.id) : null, url;
     if (!blob && ahead?.id === t.id) blob = ahead.blob;
     if (!blob && t.device) {
@@ -401,7 +475,7 @@ async function load() {
     objectUrl = blob ? URL.createObjectURL(blob) : null;
     audio.src = objectUrl || url;
     if (blob) enrich(t, blob).then(() => { if (token === playToken) updatePlayer(); });
-    user.recent = [t.id, ...user.recent.filter(x => x !== t.id)].slice(0, 30); saveUser();
+    user.recent = [t.id, ...user.recent.filter(x => x !== t.id)].slice(0, 30); user.lastPlayed = t.id; saveUser();
     await audio.play().catch(e => { if (e.name === 'NotAllowedError') toast('Toque em ▶ para iniciar'); });
     prefetch();
   } catch (e) {
@@ -460,7 +534,12 @@ function refreshList() {
 audio.addEventListener('play', () => { updatePlayState(); notifyNative(); });
 audio.addEventListener('pause', () => { updatePlayState(); notifyNative(); });
 audio.addEventListener('playing', () => failures = 0);
-audio.addEventListener('ended', () => next(true));
+audio.addEventListener('ended', () => {
+  const done = current;
+  next(true);
+  // Fim da fila: libera a última. Nas trocas, quem libera é o load().
+  if (current === done && audio.ended) release(done);
+});
 audio.addEventListener('error', () => {
   if (!audio.getAttribute('src')) return;
   toast('Este arquivo não pôde ser reproduzido');
@@ -493,18 +572,42 @@ function newList(list = user.playlists, label = 'playlist') {
 }
 function menu(id) {
   const t = tracks.get(id);
-  sheet(`<b>${esc(t.title)}</b>` + opt('playNext', id, 'Tocar a seguir') + opt('fav', id, isFav(id) ? 'Descurtir' : 'Curtir') +
+  sheet(`<b>${esc(t.title)}</b>` + opt('playNext', id, 'Tocar a seguir') + opt('fav', id, isFav(id) ? 'Tirar das favoritas' : 'Favoritar ★') +
     opt('addTo', id, 'Adicionar à playlist') + opt('addToAlbum', id, 'Adicionar ao álbum') +
     (openCollection() && tab === 'library' ? opt('fromList', id, 'Tirar de ' + openCollection().name) : '') +
     (t.source !== 'local' ? opt(offline.has(id) ? 'undownload' : 'download', id, offline.has(id) ? 'Remover download' : 'Baixar para offline') : '') +
+    (canFree(t) ? opt('free', id, `Liberar espaço (${mb(t.size)}) e guardar o link`) : '') +
+    (t.offloaded ? opt('bringBack', id, 'Baixar de novo') : '') +
     opt('remove', id, 'Remover da biblioteca'));
 }
 function fav(id) {
   user.favs = isFav(id) ? user.favs.filter(x => x !== id) : [id, ...user.favs];
-  saveUser(); if (current) $('#pFav').classList.toggle('on', isFav(current.id)); render();
+  saveUser(); if (current) $('#pFav').classList.toggle('on', isFav(current.id));
+  tab === 'search' ? ($('#results').innerHTML = results(), paintIcons()) : render();
+  keepFav(tracks.get(id));
 }
 
 const actions = {
+  free: async (el, id) => {
+    closeSheet();
+    const t = tracks.get(id);
+    if (current?.id === id && !audio.paused) return toast('Pause a música antes de liberar o espaço');
+    toast(await freeTrack(t) ? 'Espaço liberado. O link foi guardado' : 'O Android não permitiu apagar este arquivo');
+    render();
+  },
+  bringBack: async (el, id) => { closeSheet(); toast('Baixando de novo…'); await restoreTrack(tracks.get(id)); toast('Música baixada'); },
+  saveSpace: async () => {
+    if (!user.saveSpace && !confirm('Ligar o modo economia? Músicas SEM estrela, baixadas pelo app, serão apagadas depois de ouvidas. Fica só o link, e ouvir de novo exige internet.')) return;
+    user.saveSpace = !user.saveSpace; await saveUser(); render();
+  },
+  freeAll: async () => {
+    const list = [...tracks.values()].filter(t => canFree(t) && !(current?.id === t.id && !audio.paused));
+    if (!list.length) return toast('Nenhuma música sem estrela para liberar');
+    if (!confirm(`Apagar ${list.length} MP3 sem estrela (${mb(list.reduce((a, t) => a + t.size, 0))}) e guardar os links? Para ouvir, será preciso baixar de novo, com internet.`)) return;
+    let count = 0, bytes = 0;
+    for (const t of list) if (await freeTrack(t)) { count++; bytes += t.size; }
+    toast(`${count} de ${list.length} apagadas: ${mb(bytes)} liberados`); render();
+  },
   dlPaste: () => Native.paste(),
   dlStart: () => {
     document.activeElement?.blur();

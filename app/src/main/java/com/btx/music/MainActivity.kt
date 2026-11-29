@@ -167,6 +167,46 @@ class MainActivity : Activity() {
         fun cancelDownload() = runOnUiThread { if (busy) Downloader.cancel() }
 
         @JavascriptInterface
+        fun links(): String = Library.links(applicationContext)
+
+        @JavascriptInterface
+        fun freeSpace(trackId: String, mediaId: String, name: String, url: String): Boolean {
+            val id = mediaId.toLongOrNull() ?: return false
+            return Library.free(applicationContext, trackId, id, name, url)
+        }
+
+        @JavascriptInterface
+        fun forget(url: String) {
+            Library.forget(applicationContext, url)
+        }
+
+        // Baixa de novo uma música que estava só com o link.
+        @JavascriptInterface
+        fun restore(trackId: String, url: String) = runOnUiThread {
+            val track = JSONObject.quote(trackId)
+            if (busy || !url.startsWith("https://")) {
+                js("window.BTX&&BTX.onRestoreFailed($track,'Aguarde o download atual terminar')")
+            } else {
+                runTask("Baixando de novo...") {
+                    try {
+                        val saved = withRetry({ report(0, it, true) }) {
+                            Downloader.download(applicationContext, url) { percent ->
+                                report(percent, "Baixando de novo...", true)
+                            }
+                        }
+                        Library.remember(applicationContext, Library.key(url), saved.id, saved.name)
+                        js("window.BTX&&BTX.onRestored($track,${saved.id},${JSONObject.quote(saved.name)},${saved.size})")
+                        "Música baixada de novo" to false
+                    } catch (e: Exception) {
+                        val reason = if (Downloader.cancelled) "Download cancelado" else Downloader.describe(e)
+                        js("window.BTX&&BTX.onRestoreFailed($track,${JSONObject.quote(reason)})")
+                        throw e
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
         fun updateEngine() = runOnUiThread {
             runTask("Atualizando motor...") {
                 Downloader.update(applicationContext)
@@ -203,7 +243,7 @@ class MainActivity : Activity() {
                 }.also { Library.remember(applicationContext, Library.key(item.url), it.id, it.name) }
                 if (existing != null) skipped++
                 item(index, if (existing != null) "exists" else "done", 100)
-                ids.put("device:${saved.id}")
+                ids.put(saved.freed ?: "device:${saved.id}")
                 // Atualiza a playlist do app a cada música concluída.
                 js("window.BTX&&BTX.onPlaylist(${JSONObject.quote(list.title)},$ids)")
             } catch (e: Exception) {
