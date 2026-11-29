@@ -48,7 +48,7 @@ const hue = s => [...String(s)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 36
 const artStyle = t => coverUrl(t) ? `background-image:url('${coverUrl(t)}')` : `--h:${hue(t.album || t.title)}`;
 const art = t => `<span class="art" style="${artStyle(t)}">${coverUrl(t) ? '' : '♪'}</span>`;
 // Progresso na própria linha da música.
-const rowProgress = t => restoring?.id === t.id ? `<div class="row-prog" data-prog="${esc(t.id)}"><progress max="100" value="0"></progress><small>Baixando 0%</small></div>`
+const rowProgress = t => restoring?.id === t.id ? `<div class="row-prog" data-prog="${esc(t.id)}"><progress max="100" value="${restoring.percent || 0}"></progress><small>Baixando ${restoring.percent || 0}%</small></div>`
   : pendingSaves.has(t.id) ? '<div class="row-prog"><small>Na fila para baixar</small></div>' : '';
 const subtitle = t => [t.artist || 'Artista desconhecido', t.offloaded ? '☁ só o link' : SRC[t.source], offline.has(t.id) && t.source !== 'local' ? 'offline' : ''].filter(Boolean).join(' • ');
 
@@ -332,6 +332,7 @@ async function pumpSaves() {
 function showSaving(percent) {
   $('#saving').hidden = !restoring;
   if (!restoring) return;
+  restoring.percent = percent;
   document.querySelectorAll('[data-prog]').forEach(row => {
     if (row.dataset.prog !== restoring.id) return;
     row.querySelector('progress').value = percent; row.querySelector('small').textContent = `Baixando ${percent}%`;
