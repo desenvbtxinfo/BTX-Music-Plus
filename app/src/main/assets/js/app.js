@@ -198,7 +198,7 @@ function seekBy(seconds) {
 }
 
 // ---------- Lista do download ----------
-const ITEM_STATE = { waiting: 'Na fila', running: 'Baixando', done: '✔ Salva', error: '✖ Erro', cancelled: 'Não baixada' };
+const ITEM_STATE = { waiting: 'Na fila', running: 'Baixando', done: '✔ Salva', exists: '↷ Já baixada', retry: 'Nova tentativa', error: '✖ Erro', cancelled: 'Não baixada' };
 const itemRow = (i, n) => `<div class="dl-item ${i.state}" id="dli${n}"><b>${n + 1}. ${esc(i.title)}</b>
   <small>${ITEM_STATE[i.state]}${i.state === 'running' ? ' ' + i.percent + '%' : ''}</small>
   ${i.state === 'running' ? `<progress max="100" value="${i.percent}"></progress>` : ''}
@@ -272,13 +272,21 @@ window.BTX = {
   },
   // Cria ou atualiza a playlist do app durante o download, na ordem original.
   onPlaylist: (title, ids) => {
+    // Baixar o mesmo link de novo completa a playlist que já existe.
+    if (!dl.list) dl.list = user.playlists.find(p => p.url === dl.listUrl);
     if (!dl.list) {
       let name = title, n = 2;
       while (user.playlists.some(p => p.name === name)) name = `${title} (${n++})`;
-      user.playlists.push(dl.list = { name, ids: [] });
+      user.playlists.push(dl.list = { name, ids: [], url: dl.listUrl });
     }
-    // Acrescenta só a música nova, sem desfazer mudanças feitas pelo usuário.
-    dl.list.ids.push(ids[ids.length - 1]); saveUser();
+    // Insere a música depois da anterior na sequência, sem reordenar o resto.
+    const id = ids[ids.length - 1], list = dl.list.ids;
+    if (!list.includes(id)) {
+      const before = ids.slice(0, -1).reverse().find(x => list.includes(x));
+      const after = list.indexOf(before);
+      list.splice(before ? after + 1 : 0, 0, id);
+    }
+    saveUser();
   },
   onPaste: text => { dl.url = text; const f = $('#dlUrl'); if (f) f.value = text; },
   // Atualiza só os elementos do progresso, sem redesenhar a tela.
@@ -286,7 +294,7 @@ window.BTX = {
     const changed = dl.busy !== busy;
     Object.assign(dl, { percent, status, busy });
     // Ao terminar ou cancelar, nenhuma música fica marcada como pendente.
-    if (!busy) dl.items.forEach(i => { if (i.state === 'waiting' || i.state === 'running') i.state = 'cancelled'; });
+    if (!busy) dl.items.forEach(i => { if (['waiting', 'running', 'retry'].includes(i.state)) i.state = 'cancelled'; });
     if (tab !== 'download') { if (changed && !busy) toast(status); return; }
     if (changed) return render();
     $('#dlBar').value = percent; $('#dlPercent').textContent = percent + '%'; $('#dlStatus').textContent = status;
@@ -502,6 +510,7 @@ const actions = {
     document.activeElement?.blur();
     if (dl.busy) return;
     dl.items = [];
+    dl.listUrl = dl.url.trim();
     const url = dl.url.trim();
     dl.list = null;
     const kindOfLink = linkKind(url);

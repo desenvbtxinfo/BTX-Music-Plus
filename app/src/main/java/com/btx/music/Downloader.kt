@@ -21,12 +21,13 @@ object Downloader {
         private set
 
     class Saved(val id: Long, val name: String)
-    class Item(val url: String, val title: String)
+    class Item(val url: String, val title: String, val seconds: Double)
     class Playlist(val title: String, val items: List<Item>)
 
     /** Mantém as linhas de erro do motor, que explicam a falha. */
     fun describe(e: Exception): String {
         val text = e.message ?: e.javaClass.simpleName
+        if (e is IllegalStateException && e.cause != null) return text
         val errors = text.lines().filter { it.startsWith("ERROR:") }.joinToString("\n")
         return errors.ifBlank { text }.takeLast(500)
     }
@@ -42,6 +43,18 @@ object Downloader {
 
     private fun checkCancelled() = check(!cancelled) { "Cancelado" }
 
+    /** Lê título e duração de um vídeo, sem baixar. */
+    fun info(context: Context, url: String): Item {
+        init(context)
+        checkCancelled()
+        val request = YoutubeDLRequest(url)
+        request.addOption("--no-playlist")
+        request.addOption("--skip-download")
+        request.addOption("--dump-single-json")
+        val json = JSONObject(YoutubeDL.getInstance().execute(request, "btx").out)
+        return Item(url, json.optString("title"), json.optDouble("duration", 0.0))
+    }
+
     /** Lista os vídeos de uma playlist, sem baixar nada. */
     fun list(context: Context, url: String): Playlist {
         init(context)
@@ -55,7 +68,7 @@ object Downloader {
         val entries = json.optJSONArray("entries") ?: error("O link não é de uma playlist")
         val items = (0 until entries.length())
             .mapNotNull { entries.optJSONObject(it) }
-            .map { Item(it.optString("url"), it.optString("title")) }
+            .map { Item(it.optString("url"), it.optString("title"), it.optDouble("duration", 0.0)) }
             .filter { it.url.startsWith("https://") }
         check(items.isNotEmpty()) { "Nenhum vídeo encontrado na playlist" }
         return Playlist(json.optString("title").ifBlank { "Playlist baixada" }, items)

@@ -130,10 +130,24 @@ class MainActivity : Activity() {
         fun download(url: String) = runOnUiThread {
             if (url.startsWith("https://")) {
                 runTask("Baixando...") {
-                    val saved = Downloader.download(applicationContext, url) { percent ->
-                        report(percent, "Baixando...", true)
+                    var existing = Library.recorded(applicationContext, Library.key(url))
+                    if (existing == null) {
+                        report(0, "Verificando se já foi baixada...", true)
+                        // Se a consulta falhar, o download abaixo trata o erro.
+                        val info = runCatching { Downloader.info(applicationContext, url) }.getOrNull()
+                        if (info != null) existing = known(info)
                     }
-                    "Salvo em Música/BTX: ${saved.name}" to true
+                    if (existing != null) {
+                        "Já baixada: ${existing.name}" to true
+                    } else {
+                        val saved = withRetry({ report(0, it, true) }) {
+                            Downloader.download(applicationContext, url) { percent ->
+                                report(percent, "Baixando...", true)
+                            }
+                        }
+                        Library.remember(applicationContext, Library.key(url), saved.id, saved.name)
+                        "Salvo em Música/BTX: ${saved.name}" to true
+                    }
                 }
             } else {
                 report(0, "Cole um link que comece com https://", false)
@@ -170,17 +184,25 @@ class MainActivity : Activity() {
         js("window.BTX&&BTX.onItems($titles)")
         val ids = JSONArray()
         var failed = 0
+        var skipped = 0
         for ((index, item) in list.items.withIndex()) {
             if (Downloader.cancelled) break
             val label = "Música ${index + 1} de $total"
             report(0, "$label...", true)
             item(index, "running", 0)
             try {
-                val saved = Downloader.download(applicationContext, item.url) { percent ->
-                    report(percent, "$label...", true)
-                    item(index, "running", percent)
-                }
-                item(index, "done", 100)
+                val existing = known(item)
+                val saved = existing ?: withRetry({
+                    report(0, "$label: $it", true)
+                    item(index, "retry", 0, it)
+                }) {
+                    Downloader.download(applicationContext, item.url) { percent ->
+                        report(percent, "$label...", true)
+                        item(index, "running", percent)
+                    }
+                }.also { Library.remember(applicationContext, Library.key(item.url), it.id, it.name) }
+                if (existing != null) skipped++
+                item(index, if (existing != null) "exists" else "done", 100)
                 ids.put("device:${saved.id}")
                 // Atualiza a playlist do app a cada música concluída.
                 js("window.BTX&&BTX.onPlaylist(${JSONObject.quote(list.title)},$ids)")
@@ -191,10 +213,41 @@ class MainActivity : Activity() {
                 }
             }
         }
-        var summary = "${ids.length()} de $total música(s) salvas"
+        var summary = "${ids.length() - skipped} nova(s), $skipped já baixada(s), de $total"
         if (failed > 0) summary += ", $failed com erro"
         if (Downloader.cancelled) summary = "Cancelado. $summary"
         return summary to (ids.length() > 0)
+    }
+
+    private fun known(video: Downloader.Item): Downloader.Saved? {
+        val key = Library.key(video.url)
+        Library.recorded(applicationContext, key)?.let { return it }
+        // A busca por semelhança é um extra: se falhar (sem permissão), segue o download.
+        val found = runCatching {
+            Library.similar(applicationContext, video.title, video.seconds)
+        }.getOrNull() ?: return null
+        Library.remember(applicationContext, key, found.id, found.name)
+        return found
+    }
+
+    // A cada erro: atualiza o motor e tenta a mesma música mais uma vez, mantendo a ordem.
+    private fun <T> withRetry(notice: (String) -> Unit, work: () -> T): T {
+        try {
+            return work()
+        } catch (first: Exception) {
+            if (Downloader.cancelled) throw first
+            notice("Erro. Atualizando o motor...")
+            val updateError = runCatching { Downloader.update(applicationContext) }.exceptionOrNull()
+            if (Downloader.cancelled) throw first
+            notice("Tentando de novo...")
+            try {
+                return work()
+            } catch (second: Exception) {
+                var text = Downloader.describe(second) + "\nJá houve uma segunda tentativa."
+                if (updateError != null) text += "\nNão foi possível atualizar o motor."
+                throw IllegalStateException(text, second)
+            }
+        }
     }
 
     private fun item(index: Int, state: String, percent: Int, detail: String = "") =
