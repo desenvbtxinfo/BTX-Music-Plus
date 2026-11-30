@@ -13,6 +13,7 @@
 <body>
 <header>
   <div class="brand"><img src="icons/icon-192.png" alt=""><span><b>BTX</b> Music <b>+</b></span></div>
+  <button class="ic" id="bConfig" data-act="config" data-icon="gear" aria-label="Configurações"></button>
 </header>
 <main id="view"></main>
 
@@ -53,7 +54,7 @@
 <div id="sheet" hidden><div class="sheet-box" id="sheetBox"></div></div>
 <div id="saving" role="status" hidden><span id="savingText"></span><progress id="savingBar" max="100" value="0"></progress></div>
 <div id="toast" role="status"></div>
-<input type="file" id="pickFiles" accept=".mp3,audio/mpeg" multiple hidden>
+<input type="file" id="pickFiles" accept=".mp3,.wav,.m4a,.aac,.ogg,.opus,.flac,audio/*" multiple hidden>
 <input type="file" id="pickFolder" webkitdirectory multiple hidden>
 <audio id="audio" preload="auto"></audio>
 

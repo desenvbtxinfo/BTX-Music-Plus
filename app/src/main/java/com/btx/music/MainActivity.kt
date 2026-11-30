@@ -25,6 +25,7 @@ import java.io.ByteArrayInputStream
 import java.util.Locale
 import kotlin.concurrent.thread
 
+private val AUDIO_EXTENSIONS = setOf("mp3", "wav", "m4a", "aac", "ogg", "opus", "flac")
 private const val HOST = "appassets.androidplatform.net"
 private const val REQ_AUDIO = 1
 private const val REQ_FILES = 2
@@ -83,7 +84,7 @@ class MainActivity : Activity() {
                 fileCallback = callback
                 val pick = Intent(Intent.ACTION_GET_CONTENT)
                     .addCategory(Intent.CATEGORY_OPENABLE)
-                    .setType("audio/mpeg")
+                    .setType("audio/*")
                     .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
                 try {
                     startActivityForResult(pick, REQ_FILES)
@@ -395,12 +396,15 @@ class MainActivity : Activity() {
                 val columns = arrayOf("_id", "_display_name", "title", "artist", "album", "_size", "date_added")
                 val list = JSONArray()
                 val cursor = contentResolver.query(
-                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, columns, "is_music != 0", null, null
+                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, columns,
+                    // Muitos WAV não são marcados como música: Música e Download também valem.
+                    "is_music != 0 OR relative_path LIKE 'Music/%' OR relative_path LIKE 'Download/%'",
+                    null, null
                 ) ?: error("Sem resposta")
                 cursor.use { c ->
                     while (c.moveToNext()) {
                         val file = c.getString(1) ?: continue
-                        if (!file.lowercase(Locale.ROOT).endsWith(".mp3")) continue
+                        if (file.substringAfterLast('.', "").lowercase(Locale.ROOT) !in AUDIO_EXTENSIONS) continue
                         list.put(
                             JSONObject()
                                 .put("id", c.getLong(0))

@@ -4,6 +4,7 @@ const SRC = { local: 'Celular', gdrive: 'Google Drive', dropbox: 'Dropbox' };
 const CLOUD = { gdrive: Drive, dropbox: Dropbox };
 
 const ICONS = {
+  gear:'<circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M4.9 4.9 7 7m10 10 2.100 2.100M19.100 4.900 17 7M7 17l-2.100 2.100"/><circle cx="12" cy="12" r="7"/>',
   download:'<path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/>',
   home:'<path d="M3 11 12 3l9 8v10h-6v-6H9v6H3z"/>', search:'<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
   library:'<path d="M4 4v16M9 4v16M14 5l5 15"/>', cloud:'<path d="M7 18a5 5 0 1 1 1-9.9A6 6 0 0 1 19.5 10 4 4 0 0 1 18 18z"/>',
@@ -35,8 +36,12 @@ function toast(msg) {
   const t = $('#toast'); t.textContent = msg; t.classList.add('show');
   clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 3500);
 }
-const allTracks = () => [...tracks.values()].filter(t => !t.wish).sort((a, b) => a.title.localeCompare(b.title, 'pt-BR'));
-const byIds = ids => ids.map(i => tracks.get(i)).filter(Boolean);
+const formats = () => user.formats || DEFAULT_FORMATS;
+const extension = t => String(t.file || '').split('.').pop().toLowerCase();
+// Formato desligado só oculta. Músicas com link ou sem fonte continuam visíveis.
+const shownFormat = t => !!(t.wish || t.url || formats().includes(extension(t)));
+const allTracks = () => [...tracks.values()].filter(t => !t.wish && shownFormat(t)).sort((a, b) => a.title.localeCompare(b.title, 'pt-BR'));
+const byIds = ids => ids.map(i => tracks.get(i)).filter(t => t && shownFormat(t));
 const isFav = id => user.favs.includes(id);
 
 function coverUrl(t) {
@@ -70,7 +75,7 @@ const importButtons = () => Native
 const tiles = (list, removable) => `<div class="grid">${list.map(t => `<div class="tile-box"><button class="tile" data-act="playOne" data-id="${esc(t.id)}">${art(t)}<span class="txt"><b>${esc(t.title)}</b><small>${esc(t.artist || SRC[t.source])}</small></span></button>${removable ? `<button class="tile-x" data-act="addedMenu" data-id="${esc(t.id)}" aria-label="Apagar ${esc(t.title)}">✕</button>` : ''}</div>`).join('')}</div>`;
 const recentlyAdded = () => {
   const dismissed = new Set(user.notRecent || []);
-  return [...tracks.values()].filter(t => !t.wish && !dismissed.has(t.id)).sort((a, b) => b.added - a.added);
+  return [...tracks.values()].filter(t => !t.wish && shownFormat(t) && !dismissed.has(t.id)).sort((a, b) => b.added - a.added);
 };
 
 const views = {
@@ -99,11 +104,6 @@ const views = {
       <p class="muted" id="dlPercent">${dl.percent}%</p><p id="dlStatus" role="status">${esc(dl.status || 'Pronto para baixar')}</p></div>
       <div class="row-btns">${dl.busy ? '<button class="btn" data-act="dlCancel">Cancelar download</button>' : ''}<button class="btn" data-act="dlUpdate" ${off}>Atualizar motor</button></div>
       ${itemList()}
-      <div class="card"><h3>Economizar espaço</h3>
-      <p class="muted">★ Com estrela amarela: fica salva no celular.<br>Sem estrela: se houver MP3, é apagado depois de ouvir. A música continua na biblioteca e, ao tocar, começa pela internet enquanto carrega.</p>
-      <div class="row-btns"><button class="btn ${user.saveSpace ? 'primary' : ''}" data-act="saveSpace" aria-pressed="${!!user.saveSpace}">Modo economia: ${user.saveSpace ? 'LIGADO' : 'desligado'}</button>
-      <button class="btn" data-act="freeAll">Liberar as sem estrela agora</button></div>
-      <p class="muted">Ouvir de novo exige internet. Se o vídeo sair do ar, não dá para recuperar. Desinstalar o app apaga os links.</p></div>
       <p class="muted">Os arquivos vão para Música/BTX e entram na biblioteca. Playlists: até 100 músicas, uma de cada vez, e viram uma playlist na Biblioteca. Mantenha o app aberto durante o download. Baixe apenas conteúdo seu, de licença livre ou autorizado.</p>`;
   },
   library() {
@@ -132,6 +132,18 @@ const views = {
       }
     }
     return `<h1>Biblioteca</h1><div class="chips">${chips}</div>${body}`;
+  },
+  config() {
+    const total = f => [...tracks.values()].filter(t => !t.wish && !t.url && extension(t) === f).length;
+    return `<div class="row-btns"><button class="btn" data-act="configBack">← Voltar</button></div><h1>Configurações</h1>
+      <div class="card"><h3>Formatos reconhecidos</h3>
+      <p class="muted">Desligar um formato oculta os arquivos, sem apagar nem tirar das playlists.</p>
+      ${FORMATS.map(f => `<button class="opt switch" data-act="format" data-id="${f}" role="switch" aria-checked="${formats().includes(f)}"><span><b>.${f}</b> <small>${total(f)} arquivo(s)</small></span><i></i></button>`).join('')}</div>
+      <div class="card"><h3>Modo economia</h3>
+      <button class="opt switch" data-act="saveSpace" role="switch" aria-checked="${!!user.saveSpace}"><span><b>${user.saveSpace ? 'Ligado' : 'Desligado'}</b></span><i></i></button>
+      <p class="muted">★ Com estrela: o arquivo não é apagado.<br>Sem estrela: depois de ouvir, o arquivo baixado pelo app é apagado e fica só o link. O que você baixou pelos botões ⬇ também é mantido. Arquivos sem link nunca são apagados.</p>
+      ${Native ? '<div class="row-btns"><button class="btn" data-act="freeAll">Liberar as sem estrela agora</button></div>' : ''}
+      <p class="muted">Ouvir de novo exige internet. Se o vídeo sair do ar, não dá para recuperar. Desinstalar o app apaga os links.</p></div>`;
   },
   settings() {
     const count = s => [...tracks.values()].filter(t => t.source === s).length;
@@ -295,7 +307,7 @@ function linkKind(url) {
 // ---------- Importação e nuvem ----------
 async function importFiles(files) {
   const list = [...files].filter(f => AUDIO_EXT.test(f.name));
-  if (!list.length) return toast('Nenhum arquivo MP3 encontrado');
+  if (!list.length) return toast('Nenhum arquivo de áudio compatível');
   navigator.storage?.persist?.();
   let added = 0;
   for (const [i, f] of list.entries()) {
@@ -309,7 +321,8 @@ async function importFiles(files) {
     catch (e) { await DB.del('blobs', id).catch(() => {}); toast('Armazenamento cheio ou bloqueado'); break; }
     tracks.set(id, t); offline.add(id); added++;
   }
-  toast(`${added} música(s) adicionada(s)`); render();
+  const off = list.filter(f => !formats().includes(f.name.split('.').pop().toLowerCase())).length;
+  toast(`${added} música(s) adicionada(s)` + (off ? `. ${off} de formato desligado: veja a ⚙` : '')); render();
 }
 
 // Músicas encontradas pelo Android (MediaStore). O arquivo não é copiado.
@@ -340,7 +353,8 @@ async function applyScan(list) {
   await keepDownloaded();
   if (!startupDone) { startupDone = true; if (!current) await release(tracks.get(user.lastPlayed)); }
   if (tab === 'download') return;
-  toast(found.length ? `${found.length} música(s) encontradas no celular` : 'Nenhuma música encontrada no celular');
+  const visible = found.filter(f => formats().includes(f.file.split('.').pop().toLowerCase())).length;
+  toast(visible ? `${visible} música(s) encontradas no celular` : 'Nenhuma música encontrada no celular');
   render();
 }
 
@@ -534,7 +548,7 @@ function retryStream(t) {
 }
 
 // Pede ao Android para baixar de novo e espera o arquivo.
-let restoring = null, startupDone = false;
+let beforeConfig = 'home', restoring = null, startupDone = false;
 function restoreTrack(t) {
   if (restoring) return restoring.id === t.id ? restoring.promise : Promise.reject(new Error('Aguarde o download atual terminar'));
   const job = restoring = { id: t.id, title: t.title };
@@ -618,6 +632,7 @@ window.BTX = {
   back: () => {
     if (!$('#sheet').hidden) { closeSheet(); return true; }
     if ($('#player').classList.contains('open')) { $('#player').classList.remove('open'); return true; }
+    if (tab === 'config') { tab = beforeConfig; render(); return true; }
     if (openList !== null) { openList = null; render(); return true; }
     if (tab !== 'home') { tab = 'home'; render(); return true; }
     return false;
@@ -795,7 +810,7 @@ function updatePlayer() {
 }
 // Atualiza a lista sem tirar o foco de um campo que está sendo digitado.
 function refreshList() {
-  if (tab === 'settings' || tab === 'download') return;
+  if (tab === 'settings' || tab === 'download' || tab === 'config') return;
   if (tab !== 'search') return render();
   $('#results').innerHTML = results(); paintIcons();
 }
@@ -863,6 +878,17 @@ function fav(id) {
 }
 
 const actions = {
+  config: () => {
+    if (tab !== 'config') beforeConfig = tab;
+    tab = 'config'; render(); scrollTo(0, 0);
+  },
+  configBack: () => { tab = beforeConfig; render(); },
+  format: async (el, id) => {
+    const on = formats().includes(id);
+    if (on && formats().length === 1) return toast('Deixe pelo menos um formato ligado');
+    user.formats = FORMATS.filter(f => f === id ? !on : formats().includes(f));
+    await saveUser(); render();
+  },
   dlNow: () => {
     document.activeElement?.blur();
     const url = dl.url.trim(), type = linkKind(url);
@@ -961,9 +987,9 @@ const actions = {
   },
   sortToggle: () => { sorting = !sorting; render(); },
   moveSong: el => {
-    const c = openCollection(), ids = c.ids.filter(x => tracks.has(x)), i = +el.dataset.i, j = i + +el.dataset.d;
-    if (j < 0 || j >= ids.length) return;
-    swap(ids, i, j); c.ids = ids; saveUser(); render();
+    const c = openCollection(), visible = byIds(c.ids).map(t => t.id), i = +el.dataset.i, j = i + +el.dataset.d;
+    if (j < 0 || j >= visible.length) return;
+    swap(c.ids, c.ids.indexOf(visible[i]), c.ids.indexOf(visible[j])); saveUser(); render();
   },
   pickSongs: () => {
     const c = openCollection();

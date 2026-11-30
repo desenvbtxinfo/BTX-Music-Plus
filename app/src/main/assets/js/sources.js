@@ -1,5 +1,8 @@
 // Conexão com Google Drive e Dropbox. Tudo roda no aparelho; não há servidor próprio.
-const AUDIO_EXT = /\.mp3$/i; // o app reconhece apenas MP3
+// Formatos que o player consegue abrir. O que aparece é escolhido na engrenagem.
+const FORMATS = ['mp3', 'wav', 'm4a', 'aac', 'ogg', 'opus', 'flac'];
+const DEFAULT_FORMATS = ['mp3', 'wav'];
+const AUDIO_EXT = new RegExp(`\\.(${FORMATS.join('|')})$`, 'i');
 
 // Ponte com o app Android (só existe dentro do APK).
 const Native = window.BTXNative || null;
