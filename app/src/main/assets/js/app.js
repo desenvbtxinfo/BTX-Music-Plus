@@ -279,6 +279,7 @@ async function replaceTrack(oldId, newId) {
   if (isFav(newId)) keepFav(tracks.get(newId));
 }
 async function useLink(t, url) {
+  if (isSpotify(url)) return toast('O áudio do Spotify é protegido. Escolha outra fonte autorizada');
   if (!url.startsWith('https://') || linkKind(url) === 'playlist') return toast('Cole o link de uma música, começando com https://');
   const key = linkKey(url);
   const same = [...tracks.values()].find(x => x.url && linkKey(x.url) === key);
@@ -296,6 +297,15 @@ async function dropOrphans() {
 }
 
 // ---------- Links ----------
+const isSpotify = url => /^(spotify:|https?:\/\/([a-z0-9-]+\.)?(spotify\.com|spotify\.link)([\/?]|$))/i.test(url);
+function spotifySheet(url) {
+  sheet(`<b>Link do Spotify reconhecido</b>
+    <p class="muted">O áudio do Spotify tem proteção contra cópia (DRM). O BTX Music + não toca nem baixa esse áudio, e colar o link não traz a lista de músicas.</p>
+    <p class="muted">Você pode criar a playlist com os nomes e escolher a fonte autorizada de cada música.</p>` +
+    opt('importList', '', '📝 Importar lista de nomes') +
+    (url.startsWith('https://') ? opt('spotifyOpen', url, '↗ Abrir no Spotify') : ''));
+}
+
 function linkKind(url) {
   try {
     const u = new URL(url);
@@ -878,6 +888,7 @@ function fav(id) {
 }
 
 const actions = {
+  spotifyOpen: (el, url) => { closeSheet(); Native ? Native.openUrl(url) : window.open(url); },
   config: () => {
     if (tab !== 'config') beforeConfig = tab;
     tab = 'config'; render(); scrollTo(0, 0);
@@ -892,6 +903,7 @@ const actions = {
   dlNow: () => {
     document.activeElement?.blur();
     const url = dl.url.trim(), type = linkKind(url);
+    if (isSpotify(url)) return spotifySheet(url);
     if (!url.startsWith('https://')) return toast('Cole um link que comece com https://');
     if (type === 'both') return sheet('<b>Este vídeo faz parte de uma playlist</b>' +
       opt('dlList', url, 'Baixar a playlist (até 100 músicas)') + opt('dlOne', url, 'Baixar só este vídeo'));
@@ -926,6 +938,7 @@ const actions = {
   addLink: () => {
     document.activeElement?.blur();
     const url = dl.url.trim(), type = linkKind(url);
+    if (isSpotify(url)) return spotifySheet(url);
     if (!url.startsWith('https://')) return toast('Cole um link que comece com https://');
     if (type === 'both') return sheet('<b>Este vídeo faz parte de uma playlist</b>' +
       opt('chooseList', url, 'Adicionar a playlist') + opt('chooseOne', url, 'Adicionar só este vídeo'));
