@@ -184,6 +184,51 @@ class MainActivity : Activity() {
             Library.forget(applicationContext, url)
         }
 
+        // Lê um feed RSS ou a página de um episódio no site do Jovem Nerd.
+        @JavascriptInterface
+        fun podcast(requestId: Int, kind: String, url: String) {
+            thread {
+                val result = JSONObject()
+                try {
+                    require(url.startsWith("https://"))
+                    if (kind == "page") {
+                        val host = Uri.parse(url).host.orEmpty().removePrefix("www.")
+                        require(host == "jovemnerd.com.br")
+                    }
+                    val connection = Web.open(url)
+                    try {
+                        connection.inputStream.use { input ->
+                            if (kind == "page") {
+                                val found = Podcast.page(input.bufferedReader().readText())
+                                    ?: error("Não achei o áudio nesta página")
+                                result.put("url", found.url).put("title", found.title)
+                            } else {
+                                val items = JSONArray()
+                                Podcast.feed(input).forEach {
+                                    items.put(
+                                        JSONObject().put("title", it.title).put("url", it.url)
+                                            .put("date", it.date).put("duration", it.duration)
+                                    )
+                                }
+                                check(items.length() > 0) { "Nenhum episódio neste endereço" }
+                                result.put("items", items)
+                            }
+                        }
+                    } finally {
+                        connection.disconnect()
+                    }
+                } catch (e: Exception) {
+                    result.put("error", Downloader.describe(e))
+                }
+                js("window.BTX&&BTX.onPodcast($requestId,$result)")
+            }
+        }
+
+        // O título vira o nome do arquivo quando o episódio é baixado.
+        @JavascriptInterface
+        fun rememberEpisode(url: String, title: String) =
+            Downloader.rememberEpisode(applicationContext, url, title)
+
         // Não usa a fila de downloads: dá para ouvir enquanto outra música baixa.
         @JavascriptInterface
         fun stream(requestId: Int, url: String) {

@@ -7,6 +7,7 @@ const ICONS = {
   gear:'<circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M4.9 4.9 7 7m10 10 2.100 2.100M19.100 4.900 17 7M7 17l-2.100 2.100"/><circle cx="12" cy="12" r="7"/>',
   download:'<path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/>',
   home:'<path d="M3 11 12 3l9 8v10h-6v-6H9v6H3z"/>', search:'<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
+  mic:'<path d="M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3"/>',
   library:'<path d="M4 4v16M9 4v16M14 5l5 15"/>', cloud:'<path d="M7 18a5 5 0 1 1 1-9.9A6 6 0 0 1 19.5 10 4 4 0 0 1 18 18z"/>',
   play:'<path d="M7 4v16l13-8z" fill="currentColor"/>', pause:'<path d="M8 5v14M16 5v14" stroke-width="4"/>',
   next:'<path d="M5 5v14l11-7z" fill="currentColor"/><path d="M19 5v14"/>', prev:'<path d="M19 5v14L8 12z" fill="currentColor"/><path d="M5 5v14"/>',
@@ -145,6 +146,7 @@ const views = {
       ${Native ? '<div class="row-btns"><button class="btn" data-act="freeAll">Liberar as sem estrela agora</button></div>' : ''}
       <p class="muted">Ouvir de novo exige internet. Se o vídeo sair do ar, não dá para recuperar. Desinstalar o app apaga os links.</p></div>`;
   },
+  podcasts: () => podcastsView(),
   settings() {
     const count = s => [...tracks.values()].filter(t => t.source === s).length;
     const cloud = (s, key, label) => `<div class="card"><h3>${SRC[s]}</h3><p class="muted">${CLOUD[s].ready ? 'Conectado' : 'Desconectado'} • ${count(s)} música(s)</p>
@@ -267,6 +269,7 @@ function wishSheet(t) {
   sheet(`<b>${esc(t.artist ? t.artist + ' - ' + t.title : t.title)}</b>
     <p class="muted">Escolha a fonte. Use conteúdo seu, de licença livre ou autorizado.</p>
     <input class="field" id="wishLink" type="url" placeholder="Cole o link desta música" autocomplete="off" autocapitalize="off">
+    <p class="muted">Para episódios do Jovem Nerd, vale o link da página no jovemnerd.com.br.</p>
     <div class="row-btns">${Native ? '<button class="btn" data-act="wishPaste">Colar link</button>' : ''}<button class="btn primary" data-act="wishSave" data-id="${esc(t.id)}">Usar este link</button></div>` +
     opt('wishSearch', t.id, '🔎 Procurar no YouTube') + opt('wishPick', t.id, '🎵 Usar uma música da biblioteca') + opt('remove', t.id, 'Remover da lista'));
 }
@@ -279,7 +282,12 @@ async function replaceTrack(oldId, newId) {
   if (isFav(newId)) keepFav(tracks.get(newId));
 }
 async function useLink(t, url) {
-  if (isSpotify(url)) return toast('O áudio do Spotify é protegido. Escolha outra fonte autorizada');
+  if (isSpotify(url)) return toast('O áudio do Spotify é protegido. Se for podcast, use o link do site do produtor');
+  if (isJovemNerd(url)) {
+    const found = await findOnPage(url);
+    if (!tracks.has(t.id)) return;
+    url = found.url; Native.rememberEpisode(url, t.title);
+  }
   if (!url.startsWith('https://') || linkKind(url) === 'playlist') return toast('Cole o link de uma música, começando com https://');
   const key = linkKey(url);
   const same = [...tracks.values()].find(x => x.url && linkKey(x.url) === key);
@@ -302,6 +310,7 @@ function spotifySheet(url) {
   sheet(`<b>Link do Spotify reconhecido</b>
     <p class="muted">O áudio do Spotify tem proteção contra cópia (DRM). O BTX Music + não toca nem baixa esse áudio, e colar o link não traz a lista de músicas.</p>
     <p class="muted">Você pode criar a playlist com os nomes e escolher a fonte autorizada de cada música.</p>` +
+    (/episode|\/show\//.test(url) ? '<p class="muted">Se for um podcast, procure em Podcasts: muitos são publicados também pelo próprio produtor.</p>' + opt('goPodcasts', '', '🎙 Procurar em Podcasts') : '') +
     opt('importList', '', '📝 Importar lista de nomes') +
     (url.startsWith('https://') ? opt('spotifyOpen', url, '↗ Abrir no Spotify') : ''));
 }
@@ -312,6 +321,116 @@ function linkKind(url) {
     if (!u.searchParams.get('list')) return u.pathname.startsWith('/playlist') || u.pathname.includes('/sets/') ? 'playlist' : 'video';
     return u.searchParams.get('v') || u.hostname === 'youtu.be' ? 'both' : 'playlist';
   } catch (e) { return 'video'; }
+}
+
+// ---------- Podcasts ----------
+const SHOWS = [{ name: 'NerdCast', by: 'Jovem Nerd', url: 'https://api.jovemnerd.com.br/feed-nerdcast/' }];
+const allShows = () => [...SHOWS, ...(user.podcasts || [])];
+const pod = { show: null, items: [], q: '', limit: 50, loading: false, error: '', page: '' };
+const podJobs = new Map(), feedCache = new Map();
+let podCount = 0;
+const isDirect = url => /^https?:\/\/[^?#]+\.(mp3|m4a|aac|ogg|opus|wav|flac)([?#]|$)/i.test(url || '');
+const isJovemNerd = url => /^https:\/\/(www\.)?jovemnerd\.com\.br\//i.test(url);
+const secure = url => url.replace(/^http:/i, 'https:');
+function fileOf(url) {
+  const name = url.split(/[?#]/)[0].split('/').pop();
+  try { return decodeURIComponent(name); } catch (e) { return name; }
+}
+function askPodcast(kind, url) {
+  const request = ++podCount;
+  return new Promise((ok, no) => {
+    const timer = setTimeout(() => { podJobs.delete(request); no(new Error('Demorou demais para responder')); }, 90000);
+    podJobs.set(request, { ok: r => { clearTimeout(timer); ok(r); }, no: e => { clearTimeout(timer); no(e); } });
+    Native.podcast(request, kind, url);
+  });
+}
+async function findOnPage(url) {
+  // O botão de baixar do site já traz o MP3 no próprio endereço.
+  try {
+    const file = new URL(url).searchParams.get('file');
+    if (file && file.startsWith('https://') && isDirect(file)) return { url: file, title: '' };
+  } catch (e) {}
+  toast('Procurando o áudio na página…');
+  return askPodcast('page', url);
+}
+async function episodeTrack(item, show) {
+  const t = await linkTrack(secure(item.url), item.title);
+  if (show && !t.artist) { t.artist = show; await DB.put('tracks', t); }
+  Native.rememberEpisode(t.url, t.title);
+  return t;
+}
+async function episodeFromPage(url, save) {
+  closeSheet();
+  if (!isJovemNerd(url)) return toast('Cole o link da página do episódio no jovemnerd.com.br');
+  let found;
+  try { found = await findOnPage(url); }
+  catch (e) { return toast(e.message); }
+  const parts = (found.title || '').replace(/\s*[-|]\s*Jovem Nerd\s*$/i, '').split(' - ');
+  const show = parts.length > 1 ? parts.pop() : 'Jovem Nerd';
+  const t = await episodeTrack({ url: found.url, title: parts.join(' - ') }, show);
+  pod.page = '';
+  if (save) { if (t.offloaded) saveOne(t); else toast('Este episódio já está no celular'); }
+  else playList([t]);
+  render();
+}
+async function addShow(url) {
+  if (!url.startsWith('https://')) return toast('Cole o endereço do feed, começando com https://');
+  if (allShows().some(s => s.url === url)) return toast('Esse podcast já está na lista');
+  const name = (prompt('Nome do podcast') || '').trim();
+  if (!name) return;
+  const show = { name, by: '', url };
+  user.podcasts = [...(user.podcasts || []), show]; await saveUser(); openShow(show);
+}
+async function openShow(show, again) {
+  if (!show) return;
+  const saved = feedCache.get(show.url);
+  Object.assign(pod, { show, items: !again && saved || [], q: again ? pod.q : '', limit: 50, error: '', loading: !!(again || !saved) });
+  render(); scrollTo(0, 0);
+  if (!pod.loading) return;
+  try {
+    const result = await askPodcast('feed', show.url);
+    feedCache.set(show.url, result.items);
+    if (pod.show !== show) return;
+    pod.items = result.items; pod.loading = false;
+  } catch (e) {
+    if (pod.show !== show) return;
+    pod.error = e.message; pod.loading = false;
+  }
+  if (tab === 'podcasts') render();
+}
+function episodeInfo(item) {
+  const date = new Date(item.date), text = String(item.duration || '');
+  const seconds = /^\d+$/.test(text) ? +text : 0;
+  return [isNaN(date) ? '' : date.toLocaleDateString('pt-BR'),
+    seconds ? `${Math.round(seconds / 60)} min` : text.includes(':') ? text : ''].filter(Boolean).join(' • ');
+}
+function podRows() {
+  if (pod.loading) return '<p class="muted">Carregando episódios…</p>';
+  if (pod.error) return `<p class="muted reason">${esc(pod.error)}</p><div class="row-btns"><button class="btn" data-act="podReload">↻ Tentar de novo</button></div>`;
+  const words = norm(pod.q).split(/\s+/).filter(Boolean);
+  const found = pod.items.map((item, i) => ({ item, i })).filter(x => words.every(w => norm(x.item.title).includes(w)));
+  const saved = new Map([...tracks.values()].filter(t => t.url).map(t => [t.url, t]));
+  return `<p class="muted">${found.length} episódio(s)</p>` + found.slice(0, pod.limit).map(({ item, i }) => {
+    const t = saved.get(secure(item.url));
+    return `<div class="song"><button class="main" data-act="podPlay" data-i="${i}"><span class="txt pad"><b>${esc(item.title)}</b>
+      <small>${esc([episodeInfo(item), t?.device ? 'no celular' : ''].filter(Boolean).join(' • '))}</small></span></button>
+      ${t?.device ? '' : `<button class="ic" data-act="podSave" data-i="${i}" data-icon="download" aria-label="Baixar episódio"></button>`}
+      <button class="ic star ${t && isFav(t.id) ? 'on' : ''}" data-act="podFav" data-i="${i}" data-icon="star" aria-label="Favoritar"></button></div>${t ? rowProgress(t) : ''}`;
+  }).join('') + (found.length > pod.limit ? '<div class="row-btns"><button class="btn" data-act="podMore">Mostrar mais</button></div>' : '');
+}
+function podcastsView() {
+  const oldEpisode = `<div class="card"><h3>Episódio antigo do Jovem Nerd</h3>
+    <p class="muted">Não achou na lista? Abra o episódio no site, copie o link da página e cole aqui.</p>
+    <input class="field" id="podPage" type="url" placeholder="https://jovemnerd.com.br/podcasts/…" value="${esc(pod.page)}" autocomplete="off" autocapitalize="off">
+    <div class="row-btns"><button class="btn primary" data-act="podPageListen">▶ Ouvir</button><button class="btn" data-act="podPageSave">⬇ Baixar</button><button class="btn" data-act="podSite">↗ Abrir o site</button></div></div>`;
+  if (pod.show) return `<div class="row-btns"><button class="btn" data-act="podBack">← Voltar</button><button class="btn" data-act="podReload">Atualizar</button></div>
+    <h3>${esc(pod.show.name)}</h3><input class="field" id="podQ" type="search" placeholder="Buscar episódio pelo nome ou número" value="${esc(pod.q)}" autocomplete="off">
+    <div id="podResults">${podRows()}</div>${pod.show.url === SHOWS[0].url ? oldEpisode : ''}`;
+  return `<h1>Podcasts</h1>${allShows().map(s => `<div class="song"><button class="main" data-act="podOpen" data-id="${esc(s.url)}">${art({ title: s.name })}<span class="txt"><b>${esc(s.name)}</b><small>${esc(s.by || 'Adicionado por você')}</small></span></button>
+      ${SHOWS.includes(s) ? '' : `<button class="btn" data-act="podRemove" data-id="${esc(s.url)}">Tirar</button>`}</div>`).join('')}
+    ${oldEpisode}
+    <div class="card"><h3>Outro podcast</h3><input class="field" id="podFeed" type="url" placeholder="Endereço do feed RSS (https://…)" autocomplete="off" autocapitalize="off">
+    <div class="row-btns"><button class="btn" data-act="podAdd">Adicionar podcast</button></div></div>`;
 }
 
 // ---------- Importação e nuvem ----------
@@ -446,7 +565,7 @@ async function linkTrack(url, title) {
   let t = [...tracks.values()].find(x => x.url && linkKey(x.url) === key);
   if (t) return t;
   t = { id: 'link:' + key, source: 'local', offloaded: true, url, file: 'link.mp3', size: 0, added: Date.now(),
-    title: title || PLACEHOLDER, artist: '', album: '' };
+    title: title || (isDirect(url) ? ID3.fromName(fileOf(url)).title : '') || PLACEHOLDER, artist: '', album: '' };
   await DB.put('tracks', t); tracks.set(t.id, t);
   return t;
 }
@@ -529,6 +648,8 @@ const streamJobs = new Map(), streamCache = new Map();
 let streamCount = 0, streaming = null;
 // O endereço vale por tempo limitado, então é guardado só por 30 minutos.
 function streamAddress(t) {
+  // Áudio publicado direto (podcast) toca pelo próprio endereço.
+  if (isDirect(t.url)) return Promise.resolve(secure(t.url));
   const saved = streamCache.get(t.id);
   if (saved && Date.now() - saved.at < 18e5) return saved.promise;
   const request = ++streamCount;
@@ -576,6 +697,12 @@ async function restored(id, device, file, size) {
 
 // Chamadas feitas pelo código Android.
 window.BTX = {
+  onPodcast: (request, result) => {
+    const job = podJobs.get(request);
+    if (!job) return;
+    podJobs.delete(request);
+    result.error ? job.no(new Error(result.error)) : job.ok(result);
+  },
   onList: result => addList(result).catch(() => toast('Erro ao salvar a lista')),
   onStream: (request, address, title, error) => {
     const job = streamJobs.get(request);
@@ -643,6 +770,7 @@ window.BTX = {
     if (!$('#sheet').hidden) { closeSheet(); return true; }
     if ($('#player').classList.contains('open')) { $('#player').classList.remove('open'); return true; }
     if (tab === 'config') { tab = beforeConfig; render(); return true; }
+    if (tab === 'podcasts' && pod.show) { pod.show = null; render(); return true; }
     if (openList !== null) { openList = null; render(); return true; }
     if (tab !== 'home') { tab = 'home'; render(); return true; }
     return false;
@@ -820,6 +948,7 @@ function updatePlayer() {
 }
 // Atualiza a lista sem tirar o foco de um campo que está sendo digitado.
 function refreshList() {
+  if (tab === 'podcasts') { const box = $('#podResults'); if (box) { box.innerHTML = podRows(); paintIcons(); } return; }
   if (tab === 'settings' || tab === 'download' || tab === 'config') return;
   if (tab !== 'search') return render();
   $('#results').innerHTML = results(); paintIcons();
@@ -888,6 +1017,22 @@ function fav(id) {
 }
 
 const actions = {
+  goPodcasts: () => { closeSheet(); tab = 'podcasts'; pod.show = null; render(); scrollTo(0, 0); },
+  podOpen: (el, url) => openShow(allShows().find(s => s.url === url)),
+  podBack: () => { pod.show = null; render(); },
+  podReload: () => openShow(pod.show, true),
+  podMore: () => { pod.limit += 50; refreshList(); },
+  podPlay: async el => { const t = await episodeTrack(pod.items[+el.dataset.i], pod.show.name); playList([t]); refreshList(); },
+  podSave: async el => saveOne(await episodeTrack(pod.items[+el.dataset.i], pod.show.name)),
+  podFav: async el => { const t = await episodeTrack(pod.items[+el.dataset.i], pod.show.name); fav(t.id); },
+  podAdd: () => addShow($('#podFeed').value.trim()),
+  podRemove: async (el, url) => {
+    if (!confirm('Tirar este podcast da lista? Os episódios adicionados continuam na biblioteca.')) return;
+    user.podcasts = user.podcasts.filter(s => s.url !== url); await saveUser(); render();
+  },
+  podPageListen: () => episodeFromPage($('#podPage').value.trim(), false),
+  podPageSave: () => episodeFromPage($('#podPage').value.trim(), true),
+  podSite: () => Native.openUrl('https://jovemnerd.com.br/podcasts/nerdcast'),
   spotifyOpen: (el, url) => { closeSheet(); Native ? Native.openUrl(url) : window.open(url); },
   config: () => {
     if (tab !== 'config') beforeConfig = tab;
@@ -905,6 +1050,7 @@ const actions = {
     const url = dl.url.trim(), type = linkKind(url);
     if (isSpotify(url)) return spotifySheet(url);
     if (!url.startsWith('https://')) return toast('Cole um link que comece com https://');
+    if (isJovemNerd(url)) return episodeFromPage(url, true);
     if (type === 'both') return sheet('<b>Este vídeo faz parte de uma playlist</b>' +
       opt('dlList', url, 'Baixar a playlist (até 100 músicas)') + opt('dlOne', url, 'Baixar só este vídeo'));
     startDownload(url, type === 'playlist');
@@ -940,6 +1086,7 @@ const actions = {
     const url = dl.url.trim(), type = linkKind(url);
     if (isSpotify(url)) return spotifySheet(url);
     if (!url.startsWith('https://')) return toast('Cole um link que comece com https://');
+    if (isJovemNerd(url)) return episodeFromPage(url, false);
     if (type === 'both') return sheet('<b>Este vídeo faz parte de uma playlist</b>' +
       opt('chooseList', url, 'Adicionar a playlist') + opt('chooseOne', url, 'Adicionar só este vídeo'));
     return addAndPlay(url, type === 'playlist');
@@ -1094,6 +1241,8 @@ document.addEventListener('click', async e => {
   catch (err) { toast(err.message || 'Algo deu errado'); render(); }
 });
 document.addEventListener('input', e => {
+  if (e.target.id === 'podQ') { pod.q = e.target.value; pod.limit = 50; refreshList(); }
+  if (e.target.id === 'podPage') pod.page = e.target.value;
   if (e.target.id === 'q') { query = e.target.value; limit = 150; $('#results').innerHTML = results(); paintIcons(); }
   if (e.target.id === 'dlUrl') dl.url = e.target.value;
   if (e.target.dataset.key) Settings.set(e.target.dataset.key, e.target.value.trim());
@@ -1104,6 +1253,7 @@ for (const id of ['#pickFiles', '#pickFolder']) $(id).addEventListener('change',
 
 (async function init() {
   $('#navDownload').hidden = !Native;
+  $('#navPod').hidden = !Native;
   paintIcons(); updatePlayState();
   try {
     (await DB.all('tracks')).forEach(t => tracks.set(t.id, t));

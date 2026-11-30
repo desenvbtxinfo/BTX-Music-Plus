@@ -59,6 +59,7 @@ object Downloader {
 
     /** Lê título e duração de um vídeo, sem baixar. */
     fun info(context: Context, url: String, processId: String = "btx"): Item {
+        check(!Podcast.isAudio(url)) { "Arquivo de áudio direto" }
         init(context)
         if (processId == "btx") checkCancelled()
         val request = YoutubeDLRequest(url)
@@ -101,7 +102,56 @@ object Downloader {
         YoutubeDL.getInstance().updateYoutubeDL(context, YoutubeDL.UpdateChannel.STABLE)
     }
 
+    /** Arquivo de áudio publicado direto (podcasts): baixa como está, sem converter. */
+    private fun direct(context: Context, url: String, onProgress: (Int) -> Unit): Saved {
+        checkCancelled()
+        val dir = File(context.cacheDir, "rip")
+        dir.deleteRecursively()
+        check(dir.mkdirs()) { "Não foi possível criar a pasta temporária" }
+        try {
+            val file = File(dir, Podcast.fileName(episodeTitle(context, url), url))
+            val connection = Web.open(url)
+            try {
+                val total = connection.contentLengthLong
+                var done = 0L
+                var shown = -1
+                connection.inputStream.use { input ->
+                    file.outputStream().use { output ->
+                        val buffer = ByteArray(65536)
+                        while (true) {
+                            checkCancelled()
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            output.write(buffer, 0, count)
+                            done += count
+                            val percent = if (total > 0) (done * 100 / total).toInt().coerceIn(0, 100) else 0
+                            if (percent != shown) {
+                                shown = percent
+                                onProgress(percent)
+                            }
+                        }
+                    }
+                }
+                check(done > 0 && (total <= 0 || done == total)) { "O download veio incompleto" }
+            } finally {
+                connection.disconnect()
+            }
+            val size = file.length()
+            return Saved(save(context, file), file.name, size)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    private fun episodes(context: Context) = context.getSharedPreferences("episodes", Context.MODE_PRIVATE)
+
+    fun rememberEpisode(context: Context, url: String, title: String) =
+        episodes(context).edit().putString(url, title).apply()
+
+    private fun episodeTitle(context: Context, url: String) = episodes(context).getString(url, "").orEmpty()
+
     fun download(context: Context, url: String, onProgress: (Int) -> Unit): Saved {
+        if (Podcast.isAudio(url)) return direct(context, url, onProgress)
         init(context)
         checkCancelled()
         val dir = File(context.cacheDir, "rip")
@@ -132,7 +182,16 @@ object Downloader {
         val resolver = context.contentResolver
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, file.name)
-            put(MediaStore.MediaColumns.MIME_TYPE, "audio/mpeg")
+            put(
+                MediaStore.MediaColumns.MIME_TYPE, when (file.extension.lowercase()) {
+                    "m4a" -> "audio/mp4"
+                    "aac" -> "audio/aac"
+                    "ogg", "opus" -> "audio/ogg"
+                    "wav" -> "audio/x-wav"
+                    "flac" -> "audio/flac"
+                    else -> "audio/mpeg"
+                }
+            )
             put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_MUSIC}/BTX")
         }
         val uri = resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
