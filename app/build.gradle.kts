@@ -9,8 +9,8 @@ android {
         applicationId = "com.btx.musicplus"
         minSdk = 29
         targetSdk = 33
-        versionCode = 13
-        versionName = "2.2"
+        versionCode = 14
+        versionName = "2.3"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
     compileOptions {

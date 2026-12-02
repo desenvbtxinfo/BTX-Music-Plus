@@ -85,7 +85,7 @@ const views = {
       ${importButtons()}<div class="row-btns"><button class="btn" data-act="goSources">Conectar nuvem</button></div></div>`;
     const recent = byIds(user.recent).slice(0, 12), added = recentlyAdded().slice(0, 12);
     const favs = byIds(user.favs);
-    return `<div class="row-btns" style="margin-top:6px"><button class="btn primary" data-act="shuffleAll">Tocar aleatório</button></div>
+    return `<div class="row-btns" style="margin-top:6px"><button class="btn primary" data-act="shuffleAll">Tocar aleatório</button><button class="btn" data-act="rankOpen">🏆 Mais ouvidas</button></div>
       ${recent.length ? '<h3>Ouvir de novo</h3>' + tiles(recent) : ''}${added.length ? `<div class="section-head"><h3>Adicionadas recentemente</h3><button class="btn small" data-act="clearAdded">Limpar tudo</button></div>${tiles(added, true)}` : ''}
       <h3>Favoritas</h3>${favs.length ? songList(favs.slice(0, 20)) : '<p class="muted">Toque na estrela de uma música para favoritar.</p>'}`;
   },
@@ -147,6 +147,14 @@ const views = {
       <p class="muted">Ouvir de novo exige internet. Se o vídeo sair do ar, não dá para recuperar. Desinstalar o app apaga os links.</p></div>`;
   },
   podcasts: () => podcastsView(),
+  ranking() {
+    const plays = user.plays || {};
+    const list = byIds(Object.keys(plays)).filter(t => plays[t.id] > 0).sort((a, b) => plays[b.id] - plays[a.id] || a.title.localeCompare(b.title, 'pt-BR')).slice(0, 50);
+    if (!list.length) return '<div class="row-btns"><button class="btn" data-act="rankBack">← Voltar</button></div><h1>Mais ouvidas</h1><p class="muted">Ainda não há músicas no ranking. Uma música conta depois de 20 segundos tocando.</p>';
+    return `<div class="row-btns"><button class="btn" data-act="rankBack">← Voltar</button><button class="btn primary" data-act="rankPlay">Tocar o ranking</button></div><h1>Mais ouvidas</h1>` +
+      list.map((t, i) => `<div class="song"><button class="main" data-act="rankOne" data-i="${i}"><b style="width:30px;text-align:center;color:var(--ac)">${i + 1}º</b>${art(t)}<span class="txt"><b>${esc(t.title)}</b><small>${esc(t.artist || 'Artista desconhecido')} • ${plays[t.id]} ${plays[t.id] === 1 ? 'vez' : 'vezes'}</small></span></button></div>`).join('') +
+      '<div class="row-btns"><button class="btn" data-act="rankReset">Zerar ranking</button></div>';
+  },
   settings() {
     const count = s => [...tracks.values()].filter(t => t.source === s).length;
     const cloud = (s, key, label) => `<div class="card"><h3>${SRC[s]}</h3><p class="muted">${CLOUD[s].ready ? 'Conectado' : 'Desconectado'} • ${count(s)} música(s)</p>
@@ -847,7 +855,9 @@ function prefetch() {
   Drive.blob(t).then(b => item.blob = b).catch(() => { if (ahead === item) ahead = null; });
 }
 
+let counted = false;
 async function load() {
+  counted = false;
   const t = tracks.get(queue[order[pos]]);
   if (!t) return;
   const token = ++playToken, previous = current;
@@ -906,11 +916,21 @@ async function load() {
   updatePlayState();
 }
 
+// Aleatório ligado: avançar ou voltar (pelos botões) vai para outra música qualquer da fila.
+function randomJump() {
+  if (queue.length < 2) return false;
+  const here = order[pos];
+  let pick;
+  do pick = Math.floor(Math.random() * queue.length); while (pick === here);
+  pos = order.indexOf(pick); load();
+  return true;
+}
 function next(auto) {
   if (!queue.length) return;
+  if (!auto && shuffle && randomJump()) return;
   if (auto && (repeat === 'one' || (repeat === 'once' && !replayed))) {
     const once = repeat === 'once';
-    audio.currentTime = 0;
+    audio.currentTime = 0; counted = false;
     // "1 vez": toca mais uma vez e depois desliga a repetição.
     if (once) { setRepeat('off'); toast('Repetindo mais uma vez'); }
     return audio.play();
@@ -919,6 +939,7 @@ function next(auto) {
   pos++; load();
 }
 function prev() {
+  if (shuffle && randomJump()) return;
   if (audio.currentTime > 3 || pos <= 0) audio.currentTime = 0; else { pos--; load(); }
 }
 function toggle() {
@@ -960,6 +981,16 @@ audio.addEventListener('waiting', () => { if (streaming) $('#pSource').textConte
 audio.addEventListener('playing', () => {
   failures = 0; retried = null;
   if (current) $('#pSource').textContent = streaming ? 'Tocando pela internet' : 'Tocando de ' + SRC[current.source];
+});
+// Conta uma audição quando passam 20 s (ou metade, em faixas curtas).
+audio.addEventListener('timeupdate', () => {
+  if (counted || !current || !audio.duration) return;
+  if (audio.currentTime < Math.min(20, audio.duration / 2)) return;
+  counted = true;
+  user.plays = user.plays || {};
+  user.plays[current.id] = (user.plays[current.id] || 0) + 1;
+  saveUser();
+  if (tab === 'ranking') render();
 });
 audio.addEventListener('ended', () => {
   const done = current;
@@ -1017,6 +1048,12 @@ function fav(id) {
 }
 
 const actions = {
+  rankOpen: () => { tab = 'ranking'; render(); scrollTo(0, 0); },
+  rankBack: () => { tab = 'home'; render(); },
+  rankList: () => { const p = user.plays || {}; return byIds(Object.keys(p)).filter(t => p[t.id] > 0).sort((a, b) => p[b.id] - p[a.id] || a.title.localeCompare(b.title, 'pt-BR')).slice(0, 50); },
+  rankPlay: () => playList(actions.rankList()),
+  rankOne: el => playList(actions.rankList(), +el.dataset.i),
+  rankReset: async () => { if (!confirm('Zerar o ranking de mais ouvidas?')) return; user.plays = {}; await saveUser(); render(); },
   goPodcasts: () => { closeSheet(); tab = 'podcasts'; pod.show = null; render(); scrollTo(0, 0); },
   podOpen: (el, url) => openShow(allShows().find(s => s.url === url)),
   podBack: () => { pod.show = null; render(); },
@@ -1221,7 +1258,7 @@ const actions = {
   openPlayer: () => $('#player').classList.add('open'),
   closePlayer: () => $('#player').classList.remove('open'),
   toggle, next: () => next(false), prev,
-  shuffle: () => { shuffle = !shuffle; $('#bShuffle').classList.toggle('on', shuffle); if (pos >= 0) buildOrder(order[pos]); },
+  shuffle: () => { shuffle = !shuffle; toast(shuffle ? 'Aleatório ligado: avançar e voltar trocam por qualquer música' : 'Aleatório desligado'); $('#bShuffle').classList.toggle('on', shuffle); if (pos >= 0) buildOrder(order[pos]); },
   repeat: () => {
     setRepeat({ off: 'once', once: 'one', one: 'all', all: 'off' }[repeat]);
     toast(REPEAT[repeat][1]);
