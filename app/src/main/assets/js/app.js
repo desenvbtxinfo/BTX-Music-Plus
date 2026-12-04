@@ -85,8 +85,8 @@ const views = {
       ${importButtons()}<div class="row-btns"><button class="btn" data-act="goSources">Conectar nuvem</button></div></div>`;
     const recent = byIds(user.recent).slice(0, 12), added = recentlyAdded().slice(0, 12);
     const favs = byIds(user.favs);
-    return `<div class="row-btns" style="margin-top:6px"><button class="btn primary" data-act="shuffleAll">Tocar aleatório</button><button class="btn" data-act="rankOpen">🏆 Mais ouvidas</button></div>
-      ${recent.length ? '<h3>Ouvir de novo</h3>' + tiles(recent) : ''}${added.length ? `<div class="section-head"><h3>Adicionadas recentemente</h3><button class="btn small" data-act="clearAdded">Limpar tudo</button></div>${tiles(added, true)}` : ''}
+    return `<div class="row-btns" style="margin-top:6px"><button class="btn primary" data-act="shuffleAll">Tocar aleatório</button><button class="btn" data-act="rankOpen">🏆 Mais ouvidas</button><button class="btn" data-act="recapOpen">✨ Recap</button></div>
+      ${recapBanner()}${recent.length ? '<h3>Ouvir de novo</h3>' + tiles(recent) : ''}${added.length ? `<div class="section-head"><h3>Adicionadas recentemente</h3><button class="btn small" data-act="clearAdded">Limpar tudo</button></div>${tiles(added, true)}` : ''}
       <h3>Favoritas</h3>${favs.length ? songList(favs.slice(0, 20)) : '<p class="muted">Toque na estrela de uma música para favoritar.</p>'}`;
   },
   search() {
@@ -155,6 +155,7 @@ const views = {
       list.map((t, i) => `<div class="song"><button class="main" data-act="rankOne" data-i="${i}"><b style="width:30px;text-align:center;color:var(--ac)">${i + 1}º</b>${art(t)}<span class="txt"><b>${esc(t.title)}</b><small>${esc(t.artist || 'Artista desconhecido')} • ${plays[t.id]} ${plays[t.id] === 1 ? 'vez' : 'vezes'}</small></span></button></div>`).join('') +
       '<div class="row-btns"><button class="btn" data-act="rankReset">Zerar ranking</button></div>';
   },
+  recap: () => recapView(),
   settings() {
     const count = s => [...tracks.values()].filter(t => t.source === s).length;
     const cloud = (s, key, label) => `<div class="card"><h3>${SRC[s]}</h3><p class="muted">${CLOUD[s].ready ? 'Conectado' : 'Desconectado'} • ${count(s)} música(s)</p>
@@ -178,6 +179,100 @@ function render() {
   $('#view').innerHTML = views[tab]();
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
   paintIcons();
+}
+
+// ---------- Recap das mais ouvidas ----------
+// user.stats guarda, por mês ("2026-12"), cada música como [audições, segundos ouvidos, artista, título].
+// Artista e título ficam guardados para o recap continuar certo mesmo se a música sair da biblioteca.
+const MONTHS = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+const monthKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+let recapPeriod = 'month';
+function statEntry(t) {
+  const s = user.stats || (user.stats = {}), k = monthKey();
+  const e = (s[k] || (s[k] = {}))[t.id] || (s[k][t.id] = [0, 0, '', '']);
+  e[2] = t.artist || ''; e[3] = t.title || '';
+  return e;
+}
+// Contagens de versões anteriores (sem data) entram só em "Desde sempre".
+function seedStats() {
+  if (user.stats) return;
+  user.stats = {};
+  const old = Object.entries(user.plays || {}).filter(([, n]) => n > 0);
+  if (!old.length) return;
+  user.stats.antes = Object.fromEntries(old.map(([id, n]) => { const t = tracks.get(id); return [id, [n, 0, t?.artist || '', t?.title || '']]; }));
+  saveUser();
+}
+function moveStats(from, to) {
+  if (user.plays?.[from]) { user.plays[to] = (user.plays[to] || 0) + user.plays[from]; delete user.plays[from]; }
+  for (const m of Object.values(user.stats || {})) {
+    if (!m[from]) continue;
+    const a = m[from], b = m[to] || [0, 0, a[2], a[3]];
+    m[to] = [a[0] + b[0], a[1] + b[1], b[2] || a[2], b[3] || a[3]]; delete m[from];
+  }
+}
+function recapMonths(period, now = new Date()) {
+  const y = now.getFullYear(), keys = Object.keys(user.stats || {});
+  if (period === 'month') return [monthKey(now)];
+  if (period === 'last') return [monthKey(new Date(y, now.getMonth() - 1, 1))];
+  if (period === 'year') return keys.filter(k => k.startsWith(y + '-'));
+  return keys;
+}
+function recapData(period) {
+  const songs = new Map(), artists = new Map();
+  let plays = 0, secs = 0;
+  for (const k of recapMonths(period)) for (const [id, [n, s, artist, title]] of Object.entries(user.stats?.[k] || {})) {
+    const t = tracks.get(id);
+    if (t && !shownFormat(t)) continue;
+    const song = songs.get(id) || { id, n: 0, s: 0 };
+    song.n += n; song.s += s; song.title = t?.title || title || 'Música removida'; song.artist = t?.artist || artist || '';
+    songs.set(id, song);
+    const name = song.artist || 'Artista desconhecido', a = artists.get(name) || { name, n: 0, s: 0, songs: new Set() };
+    a.n += n; a.s += s; a.songs.add(id); artists.set(name, a);
+    plays += n; secs += s;
+  }
+  const order = (a, b) => b.n - a.n || b.s - a.s || String(a.title || a.name).localeCompare(String(b.title || b.name), 'pt-BR');
+  return { songs: [...songs.values()].filter(x => x.n > 0).sort(order), artists: [...artists.values()].filter(x => x.n > 0).sort(order), plays, secs };
+}
+const minutes = s => Math.round(s / 60).toLocaleString('pt-BR');
+const listenTime = s => s >= 5400 ? `${(s / 3600).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} horas` : `${minutes(s)} ${Math.round(s / 60) === 1 ? 'minuto' : 'minutos'}`;
+const plural = (n, one, many) => `${n.toLocaleString('pt-BR')} ${n === 1 ? one : many}`;
+const times = n => plural(n, 'vez', 'vezes');
+function periodName(p, now = new Date()) {
+  if (p === 'month') return `${MONTHS[now.getMonth()]} de ${now.getFullYear()}`;
+  if (p === 'last') { const d = new Date(now.getFullYear(), now.getMonth() - 1, 1); return `${MONTHS[d.getMonth()]} de ${d.getFullYear()}`; }
+  if (p === 'year') return String(now.getFullYear());
+  return 'desde sempre';
+}
+// Em dezembro, o início mostra o recap do ano.
+function recapBanner(now = new Date()) {
+  if (now.getMonth() !== 11 || !recapData('year').plays) return '';
+  return `<button class="recap-banner" data-act="recapYear"><b>✨ Seu recap de ${now.getFullYear()} está pronto</b><small>Veja as músicas e os artistas que mais tocaram no seu ano</small></button>`;
+}
+function recapView() {
+  const chips = [['month', 'Este mês'], ['last', 'Mês passado'], ['year', 'Este ano'], ['all', 'Desde sempre']]
+    .map(([k, v]) => `<button class="chip ${recapPeriod === k ? 'on' : ''}" data-act="recapPeriod" data-id="${k}">${v}</button>`).join('');
+  const head = `<div class="row-btns"><button class="btn" data-act="rankBack">← Voltar</button></div><h1>Seu recap</h1><div class="chips">${chips}</div>`;
+  const r = recapData(recapPeriod);
+  if (!r.plays) return head + `<div class="card"><p class="muted">Nada ouvido em ${esc(periodName(recapPeriod))} ainda. Uma música conta depois de 20 segundos tocando.</p></div>`;
+  const top = r.songs[0], topTrack = tracks.get(top.id) || { title: top.title }, topArtist = r.artists[0];
+  const onlyOld = recapPeriod === 'all' && Object.keys(user.stats).length === 1 && user.stats.antes;
+  const songRow = (x, i) => {
+    const t = tracks.get(x.id);
+    const inner = `<b class="rank-n">${i + 1}º</b>${art(t || { title: x.title })}<span class="txt"><b>${esc(x.title)}</b><small>${esc(x.artist || 'Artista desconhecido')} • ${times(x.n)}</small></span>`;
+    return `<div class="song">${t && shownFormat(t) ? `<button class="main" data-act="recapOne" data-id="${esc(x.id)}">${inner}</button>` : `<div class="main">${inner}</div>`}</div>`;
+  };
+  return head + `<div class="recap-hero"><small>${esc(periodName(recapPeriod))}</small>
+      <b>${r.secs >= 60 ? listenTime(r.secs) : plural(r.plays, 'audição', 'audições')}</b><span>${r.secs >= 60 ? `ouvindo música • ${plural(r.plays, 'audição', 'audições')}` : 'de música'}</span>
+      <div class="recap-nums"><span><b>${r.songs.length}</b>${r.songs.length === 1 ? 'música' : 'músicas'}</span><span><b>${r.artists.length}</b>${r.artists.length === 1 ? 'artista' : 'artistas'}</span></div></div>
+    <div class="recap-top"><span class="art big-ish" style="${artStyle(topTrack)}">${coverUrl(topTrack) ? '' : '♪'}</span>
+      <div class="txt"><small>A mais ouvida</small><b>${esc(top.title)}</b><small>${esc(top.artist || 'Artista desconhecido')} • ${times(top.n)}${top.s >= 60 ? ` • ${minutes(top.s)} min` : ''}</small></div></div>
+    <div class="recap-top"><span class="art big-ish" style="--h:${hue(topArtist.name)}">🎤</span>
+      <div class="txt"><small>Artista do período</small><b>${esc(topArtist.name)}</b><small>${times(topArtist.n)} • ${topArtist.songs.size} ${topArtist.songs.size === 1 ? 'música' : 'músicas'}</small></div></div>
+    <div class="row-btns"><button class="btn primary" data-act="recapPlay">Tocar as mais ouvidas</button></div>
+    <h3>Top músicas</h3>${r.songs.slice(0, 10).map(songRow).join('')}
+    <h3>Top artistas</h3>${r.artists.slice(0, 5).map((a, i) => `<div class="song"><div class="main"><b class="rank-n">${i + 1}º</b><span class="art" style="--h:${hue(a.name)}">🎤</span><span class="txt"><b>${esc(a.name)}</b><small>${times(a.n)}${a.s >= 60 ? ` • ${minutes(a.s)} min` : ''}</small></span></div></div>`).join('')}
+    ${onlyOld ? '<p class="muted">O tempo ouvido e os recaps por mês começam a contar a partir desta versão do app.</p>' : ''}
+    <div class="row-btns"><button class="btn" data-act="recapReset">Apagar histórico do recap</button></div>`;
 }
 
 // ---------- Playlists e álbuns criados no app ----------
@@ -642,7 +737,7 @@ async function mergeLinks() {
     Object.assign(o, { device: d.device, file: d.file, size: d.size }); delete o.offloaded; delete o.temp;
     if (o.title === PLACEHOLDER) o.title = d.title;
     const swapId = ids => [...new Set(ids.map(x => x === d.id ? o.id : x))];
-    user.favs = swapId(user.favs); user.recent = swapId(user.recent);
+    user.favs = swapId(user.favs); user.recent = swapId(user.recent); moveStats(d.id, o.id);
     [...user.playlists, ...user.albums].forEach(p => p.ids = swapId(p.ids));
     if (current === d) current = o;
     queue = queue.map(x => x === d.id ? o.id : x);
@@ -857,7 +952,7 @@ function prefetch() {
 
 let counted = false;
 async function load() {
-  counted = false;
+  counted = false; lastPos = null;
   const t = tracks.get(queue[order[pos]]);
   if (!t) return;
   const token = ++playToken, previous = current;
@@ -989,9 +1084,22 @@ audio.addEventListener('timeupdate', () => {
   counted = true;
   user.plays = user.plays || {};
   user.plays[current.id] = (user.plays[current.id] || 0) + 1;
+  statEntry(current)[0]++; unsavedTime = 0;
   saveUser();
   if (tab === 'ranking') render();
 });
+// Soma o tempo realmente ouvido (pulos e avanços de 15 s não contam).
+let lastPos = null, unsavedTime = 0;
+audio.addEventListener('timeupdate', () => {
+  const now = audio.currentTime, d = now - lastPos;
+  if (current && !audio.paused && lastPos !== null && d > 0 && d < 2) {
+    statEntry(current)[1] += d;
+    if ((unsavedTime += d) >= 30) { unsavedTime = 0; saveUser(); }
+  }
+  lastPos = now;
+});
+audio.addEventListener('seeking', () => lastPos = null);
+audio.addEventListener('pause', () => { lastPos = null; if (unsavedTime) { unsavedTime = 0; saveUser(); } });
 audio.addEventListener('ended', () => {
   const done = current;
   next(true);
@@ -1054,6 +1162,12 @@ const actions = {
   rankPlay: () => playList(actions.rankList()),
   rankOne: el => playList(actions.rankList(), +el.dataset.i),
   rankReset: async () => { if (!confirm('Zerar o ranking de mais ouvidas?')) return; user.plays = {}; await saveUser(); render(); },
+  recapOpen: () => { tab = 'recap'; render(); scrollTo(0, 0); },
+  recapYear: () => { recapPeriod = 'year'; actions.recapOpen(); },
+  recapPeriod: (el, id) => { recapPeriod = id; render(); },
+  recapPlay: () => playList(byIds(recapData(recapPeriod).songs.map(x => x.id)).slice(0, 50)),
+  recapOne: el => { const list = byIds(recapData(recapPeriod).songs.slice(0, 10).map(x => x.id)); playList(list, Math.max(0, list.findIndex(t => t.id === el.dataset.id))); },
+  recapReset: async () => { if (!confirm('Apagar todo o histórico do recap? O ranking de mais ouvidas não muda.')) return; user.stats = {}; await saveUser(); render(); },
   goPodcasts: () => { closeSheet(); tab = 'podcasts'; pod.show = null; render(); scrollTo(0, 0); },
   podOpen: (el, url) => openShow(allShows().find(s => s.url === url)),
   podBack: () => { pod.show = null; render(); },
@@ -1296,6 +1410,7 @@ for (const id of ['#pickFiles', '#pickFolder']) $(id).addEventListener('change',
     (await DB.all('tracks')).forEach(t => tracks.set(t.id, t));
     offline = new Set(await DB.keys('blobs'));
     user = Object.assign(user, await DB.get('kv', 'user'));
+    seedStats();
     // Tira da biblioteca o que não é MP3 e foi adicionado por versões anteriores.
     for (const t of [...tracks.values()]) if (!AUDIO_EXT.test(t.file)) await removeTrack(t.id, false);
   } catch (e) { toast('O navegador bloqueou o armazenamento (modo anônimo?)'); }

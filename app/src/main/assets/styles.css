@@ -76,3 +76,12 @@ header{display:flex;align-items:center;justify-content:space-between}
 .switch i{flex:none;width:44px;height:26px;border-radius:13px;background:#3a3f55;position:relative}
 .switch i:after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff}
 .switch[aria-checked=true] i{background:var(--ac)}.switch[aria-checked=true] i:after{left:21px}
+.rank-n{width:30px;text-align:center;color:var(--ac);flex:none}
+.recap-hero{margin:8px 0 14px;padding:22px 18px;border-radius:20px;background:linear-gradient(135deg,var(--ac),var(--ac2));color:#05060c;display:flex;flex-direction:column;gap:2px}
+.recap-hero small{text-transform:uppercase;letter-spacing:.08em;font-size:12px;font-weight:700;opacity:.75}
+.recap-hero>b{font-size:34px;line-height:1.1;margin-top:6px}.recap-hero>span{font-weight:600}
+.recap-nums{display:flex;gap:22px;margin-top:14px}.recap-nums span{display:flex;flex-direction:column;font-size:13px}.recap-nums b{font-size:24px}
+.recap-top{display:flex;align-items:center;gap:14px;background:var(--card);border-radius:16px;padding:12px;margin:10px 0}
+.recap-top .txt>b{font-size:18px}.art.big-ish{width:76px;height:76px;font-size:30px;border-radius:12px}
+.recap-banner{display:flex;flex-direction:column;width:100%;text-align:left;margin:10px 0 4px;padding:14px 16px;border-radius:16px;background:linear-gradient(135deg,#7c3aed,var(--ac2));color:#fff}
+.recap-banner small{opacity:.85}
