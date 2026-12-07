@@ -334,7 +334,12 @@ function linkKind(url) {
 // ---------- Podcasts ----------
 const SHOWS = [{ name: 'NerdCast', by: 'Jovem Nerd', url: 'https://api.jovemnerd.com.br/feed-nerdcast/' }];
 const allShows = () => [...SHOWS, ...(user.podcasts || [])];
-const pod = { show: null, items: [], q: '', limit: 50, loading: false, error: '', page: '' };
+const pod = { show: null, items: [], q: '', limit: 50, loading: false, error: '', page: '', note: '', got: 0,
+  sort: 'new', who: '', theme: '', prog: '', year: '' };
+// Lista completa de episódios do site do Jovem Nerd, com convidados e temas. O feed RSS só traz os mais recentes.
+const CATALOG = 'https://jovemnerd.com.br/wp-json/jovemnerd/v1/nerdcasts';
+const CATALOG_PAGE = 50;
+const isCatalog = show => show?.url === SHOWS[0].url;
 const podJobs = new Map(), feedCache = new Map();
 let podCount = 0;
 const isDirect = url => /^https?:\/\/[^?#]+\.(mp3|m4a|aac|ogg|opus|wav|flac)([?#]|$)/i.test(url || '');
@@ -389,17 +394,50 @@ async function addShow(url) {
   const show = { name, by: '', url };
   user.podcasts = [...(user.podcasts || []), show]; await saveUser(); openShow(show);
 }
+// Baixa a lista completa, página por página. Fica guardada no aparelho até tocar em Atualizar.
+async function loadCatalog(show) {
+  const items = [];
+  for (let offset = 0; offset < 20000; offset += CATALOG_PAGE) {
+    let result;
+    try {
+      result = await askPodcast('catalog', `${CATALOG}?per_page=${CATALOG_PAGE}&offset=${offset}&order=ASC&orderby=id`);
+    } catch (e) {
+      if (!items.length) throw e;
+      return { items, note: `A lista parou em ${items.length} episódios (${e.message}). Toque em Atualizar para tentar de novo.` };
+    }
+    items.push(...result.items);
+    if (pod.show === show) { pod.got = items.length; const box = $('#podResults'); if (box) box.innerHTML = podRows(); }
+    if (result.received < CATALOG_PAGE) break;
+  }
+  if (!items.length) throw new Error('O site do Jovem Nerd não mandou nenhum episódio');
+  await DB.put('kv', { at: Date.now(), items }, 'nerdcastCatalog').catch(() => {});
+  return { items, note: '' };
+}
+async function fetchShow(show, again) {
+  if (!isCatalog(show)) return { items: (await askPodcast('feed', show.url)).items, note: '' };
+  const saved = !again && await DB.get('kv', 'nerdcastCatalog').catch(() => null);
+  if (saved?.items?.length) return { items: saved.items, note: '' };
+  try { return await loadCatalog(show); }
+  catch (e) {
+    // Sem a lista do site, usa o feed: só os episódios recentes, com participantes e temas deduzidos.
+    const items = (await askPodcast('feed', show.url)).items;
+    return { items, note: `Não deu para baixar a lista completa do site do Jovem Nerd (${e.message}). Mostrando só os episódios do feed; participantes saem da descrição e temas do título.` };
+  }
+}
 async function openShow(show, again) {
   if (!show) return;
   const saved = feedCache.get(show.url);
-  Object.assign(pod, { show, items: !again && saved || [], q: again ? pod.q : '', limit: 50, error: '', loading: !!(again || !saved) });
+  const keep = again && pod.show === show;
+  Object.assign(pod, { show, items: !again && saved?.items || [], note: !again && saved?.note || '', got: 0,
+    limit: 50, error: '', loading: !!(again || !saved) });
+  if (!keep) Object.assign(pod, { q: '', sort: 'new', who: '', theme: '', prog: '', year: '' });
   render(); scrollTo(0, 0);
   if (!pod.loading) return;
   try {
-    const result = await askPodcast('feed', show.url);
-    feedCache.set(show.url, result.items);
+    const result = await fetchShow(show, again);
+    feedCache.set(show.url, result);
     if (pod.show !== show) return;
-    pod.items = result.items; pod.loading = false;
+    Object.assign(pod, result, { loading: false });
   } catch (e) {
     if (pod.show !== show) return;
     pod.error = e.message; pod.loading = false;
@@ -412,16 +450,69 @@ function episodeInfo(item) {
   return [isNaN(date) ? '' : date.toLocaleDateString('pt-BR'),
     seconds ? `${Math.round(seconds / 60)} min` : text.includes(':') ? text : ''].filter(Boolean).join(' • ');
 }
+const yearOf = item => { const d = new Date(item.date); return isNaN(d) ? '' : String(d.getFullYear()); };
+const timeOf = item => { const d = new Date(item.date); return isNaN(d) ? 0 : d.getTime(); };
+// Quantos episódios há para cada participante, tema, programa e ano, do mais comum para o menos comum.
+function facet(get) {
+  const count = new Map();
+  for (const item of pod.items) for (const v of new Set(get(item))) if (v) count.set(v, (count.get(v) || 0) + 1);
+  return [...count].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'pt-BR'));
+}
+const FACETS = {
+  prog: { label: 'Programa', get: item => [item.show] },
+  who: { label: 'Participante', get: item => item.people || [] },
+  theme: { label: 'Tema', get: item => item.themes || [] },
+  year: { label: 'Ano', get: item => [yearOf(item)] }
+};
+const SORTS = { new: 'Mais recentes', old: 'Mais antigos', plays: 'Mais ouvidos por você', popular: 'Populares no Jovem Nerd' };
+function podFilters() {
+  if (!pod.items.length) return '';
+  const hasPopular = pod.items.some(item => item.popular);
+  const sorts = Object.entries(SORTS).filter(([k]) => k !== 'popular' || hasPopular);
+  const select = (id, label, options, value) => `<label class="pick"><small>${label}</small><select id="${id}">${options.map(([v, text]) =>
+    `<option value="${esc(v)}"${v === value ? ' selected' : ''}>${esc(text)}</option>`).join('')}</select></label>`;
+  const parts = [select('podSort', 'Ordem', sorts, pod.sort)];
+  for (const [key, f] of Object.entries(FACETS)) {
+    let list = facet(f.get);
+    if (key === 'year') list.sort((a, b) => a[0].localeCompare(b[0]));
+    if (list.length < 2 && !pod[key]) continue;
+    parts.push(select('pod_' + key, f.label, [['', 'Todos'], ...list.map(([v, n]) => [v, `${v} (${n})`])], pod[key]));
+  }
+  const any = pod.who || pod.theme || pod.prog || pod.year;
+  return `<div class="picks">${parts.join('')}</div>${any ? '<div class="row-btns"><button class="btn small" data-act="podClear">Limpar filtros</button></div>' : ''}`;
+}
 function podRows() {
-  if (pod.loading) return '<p class="muted">Carregando episódios…</p>';
+  if (pod.loading) return `<p class="muted">Carregando episódios…${pod.got ? ` ${pod.got} até agora. Na primeira vez a lista completa demora um pouco.` : ''}</p>`;
   if (pod.error) return `<p class="muted reason">${esc(pod.error)}</p><div class="row-btns"><button class="btn" data-act="podReload">↻ Tentar de novo</button></div>`;
   const words = norm(pod.q).split(/\s+/).filter(Boolean);
-  const found = pod.items.map((item, i) => ({ item, i })).filter(x => words.every(w => norm(x.item.title).includes(w)));
   const saved = new Map([...tracks.values()].filter(t => t.url).map(t => [t.url, t]));
-  return `<p class="muted">${found.length} episódio(s)</p>` + found.slice(0, pod.limit).map(({ item, i }) => {
-    const t = saved.get(secure(item.url));
+  const plays = user.plays || {};
+  const heard = item => { const t = saved.get(secure(item.url)); return t ? plays[t.id] || 0 : 0; };
+  const found = pod.items.map((item, i) => ({ item, i })).filter(({ item }) => {
+    if (pod.who && !(item.people || []).includes(pod.who)) return false;
+    if (pod.theme && !(item.themes || []).includes(pod.theme)) return false;
+    if (pod.prog && item.show !== pod.prog) return false;
+    if (pod.year && yearOf(item) !== pod.year) return false;
+    const text = norm([item.title, ...(item.people || []), ...(item.themes || [])].join(' '));
+    return words.every(w => text.includes(w));
+  });
+  const recent = (a, b) => timeOf(b.item) - timeOf(a.item) || b.i - a.i;
+  const order = {
+    new: recent,
+    old: (a, b) => timeOf(a.item) - timeOf(b.item) || a.i - b.i,
+    plays: (a, b) => heard(b.item) - heard(a.item) || (b.item.popular ? 1 : 0) - (a.item.popular ? 1 : 0) || recent(a, b),
+    popular: (a, b) => (b.item.popular ? 1 : 0) - (a.item.popular ? 1 : 0) || recent(a, b)
+  }[pod.sort] || recent;
+  found.sort(order);
+  const tip = pod.sort === 'plays' && !found.some(x => heard(x.item))
+    ? '<p class="muted">Você ainda não ouviu nenhum destes. Um episódio conta depois de 20 segundos tocando.</p>' : '';
+  const note = pod.note ? `<p class="muted reason">${esc(pod.note)}</p>` : '';
+  return note + tip + `<p class="muted">${found.length} episódio(s)</p>` + found.slice(0, pod.limit).map(({ item, i }) => {
+    const t = saved.get(secure(item.url)), n = heard(item);
+    const who = (item.people || []).slice(0, 4).join(', ') + ((item.people || []).length > 4 ? '…' : '');
     return `<div class="song"><button class="main" data-act="podPlay" data-i="${i}"><span class="txt pad"><b>${esc(item.title)}</b>
-      <small>${esc([episodeInfo(item), t?.device ? 'no celular' : ''].filter(Boolean).join(' • '))}</small></span></button>
+      <small>${esc([episodeInfo(item), item.popular ? '🔥 popular' : '', n ? `ouvido ${n} ${n === 1 ? 'vez' : 'vezes'}` : '', t?.device ? 'no celular' : ''].filter(Boolean).join(' • '))}</small>
+      ${who ? `<small>${esc(who)}</small>` : ''}</span></button>
       ${t?.device ? '' : `<button class="ic" data-act="podSave" data-i="${i}" data-icon="download" aria-label="Baixar episódio"></button>`}
       <button class="ic star ${t && isFav(t.id) ? 'on' : ''}" data-act="podFav" data-i="${i}" data-icon="star" aria-label="Favoritar"></button></div>${t ? rowProgress(t) : ''}`;
   }).join('') + (found.length > pod.limit ? '<div class="row-btns"><button class="btn" data-act="podMore">Mostrar mais</button></div>' : '');
@@ -432,8 +523,8 @@ function podcastsView() {
     <input class="field" id="podPage" type="url" placeholder="https://jovemnerd.com.br/podcasts/…" value="${esc(pod.page)}" autocomplete="off" autocapitalize="off">
     <div class="row-btns"><button class="btn primary" data-act="podPageListen">▶ Ouvir</button><button class="btn" data-act="podPageSave">⬇ Baixar</button><button class="btn" data-act="podSite">↗ Abrir o site</button></div></div>`;
   if (pod.show) return `<div class="row-btns"><button class="btn" data-act="podBack">← Voltar</button><button class="btn" data-act="podReload">Atualizar</button></div>
-    <h3>${esc(pod.show.name)}</h3><input class="field" id="podQ" type="search" placeholder="Buscar episódio pelo nome ou número" value="${esc(pod.q)}" autocomplete="off">
-    <div id="podResults">${podRows()}</div>${pod.show.url === SHOWS[0].url ? oldEpisode : ''}`;
+    <h3>${esc(pod.show.name)}</h3><input class="field" id="podQ" type="search" placeholder="Buscar por nome, número, participante ou tema" value="${esc(pod.q)}" autocomplete="off">
+    ${pod.loading || pod.error ? '' : podFilters()}<div id="podResults">${podRows()}</div>${pod.show.url === SHOWS[0].url ? oldEpisode : ''}`;
   return `<h1>Podcasts</h1>${allShows().map(s => `<div class="song"><button class="main" data-act="podOpen" data-id="${esc(s.url)}">${art({ title: s.name })}<span class="txt"><b>${esc(s.name)}</b><small>${esc(s.by || 'Adicionado por você')}</small></span></button>
       ${SHOWS.includes(s) ? '' : `<button class="btn" data-act="podRemove" data-id="${esc(s.url)}">Tirar</button>`}</div>`).join('')}
     ${oldEpisode}
@@ -1059,9 +1150,10 @@ const actions = {
   podBack: () => { pod.show = null; render(); },
   podReload: () => openShow(pod.show, true),
   podMore: () => { pod.limit += 50; refreshList(); },
-  podPlay: async el => { const t = await episodeTrack(pod.items[+el.dataset.i], pod.show.name); playList([t]); refreshList(); },
-  podSave: async el => saveOne(await episodeTrack(pod.items[+el.dataset.i], pod.show.name)),
-  podFav: async el => { const t = await episodeTrack(pod.items[+el.dataset.i], pod.show.name); fav(t.id); },
+  podPlay: async el => { const item = pod.items[+el.dataset.i]; const t = await episodeTrack(item, item.show || pod.show.name); playList([t]); refreshList(); },
+  podSave: async el => { const item = pod.items[+el.dataset.i]; saveOne(await episodeTrack(item, item.show || pod.show.name)); },
+  podFav: async el => { const item = pod.items[+el.dataset.i]; const t = await episodeTrack(item, item.show || pod.show.name); fav(t.id); },
+  podClear: () => { Object.assign(pod, { who: '', theme: '', prog: '', year: '', limit: 50 }); render(); },
   podAdd: () => addShow($('#podFeed').value.trim()),
   podRemove: async (el, url) => {
     if (!confirm('Tirar este podcast da lista? Os episódios adicionados continuam na biblioteca.')) return;
@@ -1283,6 +1375,13 @@ document.addEventListener('input', e => {
   if (e.target.id === 'q') { query = e.target.value; limit = 150; $('#results').innerHTML = results(); paintIcons(); }
   if (e.target.id === 'dlUrl') dl.url = e.target.value;
   if (e.target.dataset.key) Settings.set(e.target.dataset.key, e.target.value.trim());
+});
+document.addEventListener('change', e => {
+  const id = e.target.id;
+  if (id === 'podSort') pod.sort = e.target.value;
+  else if (id.startsWith('pod_') && id.slice(4) in FACETS) pod[id.slice(4)] = e.target.value;
+  else return;
+  pod.limit = 50; render();
 });
 for (const id of ['#pickFiles', '#pickFolder']) $(id).addEventListener('change', async e => {
   const files = [...e.target.files]; e.target.value = ''; await importFiles(files);

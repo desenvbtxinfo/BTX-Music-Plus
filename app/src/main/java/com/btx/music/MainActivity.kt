@@ -191,7 +191,7 @@ class MainActivity : Activity() {
                 val result = JSONObject()
                 try {
                     require(url.startsWith("https://"))
-                    if (kind == "page") {
+                    if (kind == "page" || kind == "catalog") {
                         val host = Uri.parse(url).host.orEmpty().removePrefix("www.")
                         require(host == "jovemnerd.com.br")
                     }
@@ -202,14 +202,15 @@ class MainActivity : Activity() {
                                 val found = Podcast.page(input.bufferedReader().readText())
                                     ?: error("Não achei o áudio nesta página")
                                 result.put("url", found.url).put("title", found.title)
+                            } else if (kind == "catalog") {
+                                // Uma página da lista completa; uma página vazia indica o fim.
+                                val page = runCatching { JSONArray(input.bufferedReader().readText()) }
+                                    .getOrElse { error("O site do Jovem Nerd não mandou a lista de episódios") }
+                                result.put("items", JSONArray().apply { Podcast.catalog(page).forEach { put(episodeJson(it)) } })
+                                    .put("received", page.length())
                             } else {
                                 val items = JSONArray()
-                                Podcast.feed(input).forEach {
-                                    items.put(
-                                        JSONObject().put("title", it.title).put("url", it.url)
-                                            .put("date", it.date).put("duration", it.duration)
-                                    )
-                                }
+                                Podcast.feed(input).forEach { items.put(episodeJson(it)) }
                                 check(items.length() > 0) { "Nenhum episódio neste endereço" }
                                 result.put("items", items)
                             }
@@ -223,6 +224,11 @@ class MainActivity : Activity() {
                 js("window.BTX&&BTX.onPodcast($requestId,$result)")
             }
         }
+
+        private fun episodeJson(it: Podcast.Episode) = JSONObject().put("title", it.title).put("url", it.url)
+            .put("date", it.date).put("duration", it.duration)
+            .put("people", JSONArray(it.people)).put("themes", JSONArray(it.themes))
+            .put("show", it.show).put("page", it.page).put("popular", it.popular)
 
         // O título vira o nome do arquivo quando o episódio é baixado.
         @JavascriptInterface
