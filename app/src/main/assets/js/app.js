@@ -471,15 +471,19 @@ function podFilters() {
   const sorts = Object.entries(SORTS).filter(([k]) => k !== 'popular' || hasPopular);
   const select = (id, label, options, value) => `<label class="pick"><small>${label}</small><select id="${id}">${options.map(([v, text]) =>
     `<option value="${esc(v)}"${v === value ? ' selected' : ''}>${esc(text)}</option>`).join('')}</select></label>`;
+  // Caixa de combinação: dá para digitar parte do nome ou escolher na lista que abre.
+  const combo = (key, label, list) => `<label class="pick"><small>${label}</small><input class="combo" id="pod_${key}" type="search" list="list_${key}"
+    value="${esc(pod[key])}" placeholder="Todos" autocomplete="off" autocapitalize="off"><datalist id="list_${key}">${list.map(([v, n]) =>
+    `<option value="${esc(v)}" label="${n} episódio(s)">${esc(v)} (${n})</option>`).join('')}</datalist></label>`;
   const parts = [select('podSort', 'Ordem', sorts, pod.sort)];
   for (const [key, f] of Object.entries(FACETS)) {
-    let list = facet(f.get);
+    const list = facet(f.get);
     if (key === 'year') list.sort((a, b) => a[0].localeCompare(b[0]));
     if (list.length < 2 && !pod[key]) continue;
-    parts.push(select('pod_' + key, f.label, [['', 'Todos'], ...list.map(([v, n]) => [v, `${v} (${n})`])], pod[key]));
+    parts.push(key === 'prog' ? select('pod_prog', f.label, [['', 'Todos'], ...list.map(([v, n]) => [v, `${v} (${n})`])], pod.prog)
+      : combo(key, f.label, list));
   }
-  const any = pod.who || pod.theme || pod.prog || pod.year;
-  return `<div class="picks">${parts.join('')}</div>${any ? '<div class="row-btns"><button class="btn small" data-act="podClear">Limpar filtros</button></div>' : ''}`;
+  return `<div class="picks">${parts.join('')}</div><div class="row-btns"><button class="btn small" data-act="podClear">Limpar filtros</button></div>`;
 }
 function podRows() {
   if (pod.loading) return `<p class="muted">Carregando episódios…${pod.got ? ` ${pod.got} até agora. Na primeira vez a lista completa demora um pouco.` : ''}</p>`;
@@ -489,10 +493,10 @@ function podRows() {
   const plays = user.plays || {};
   const heard = item => { const t = saved.get(secure(item.url)); return t ? plays[t.id] || 0 : 0; };
   const found = pod.items.map((item, i) => ({ item, i })).filter(({ item }) => {
-    if (pod.who && !(item.people || []).includes(pod.who)) return false;
-    if (pod.theme && !(item.themes || []).includes(pod.theme)) return false;
+    // Participante, tema e ano aceitam só parte do texto: "spohr" acha "Eduardo Spohr".
+    const has = (list, typed) => !typed.trim() || list.some(v => norm(v).includes(norm(typed.trim())));
+    if (!has(item.people || [], pod.who) || !has(item.themes || [], pod.theme) || !has([yearOf(item)], pod.year)) return false;
     if (pod.prog && item.show !== pod.prog) return false;
-    if (pod.year && yearOf(item) !== pod.year) return false;
     const text = norm([item.title, ...(item.people || []), ...(item.themes || [])].join(' '));
     return words.every(w => text.includes(w));
   });
@@ -1372,6 +1376,7 @@ document.addEventListener('click', async e => {
 document.addEventListener('input', e => {
   if (e.target.id === 'podQ') { pod.q = e.target.value; pod.limit = 50; refreshList(); }
   if (e.target.id === 'podPage') pod.page = e.target.value;
+  if (/^pod_(who|theme|year)$/.test(e.target.id)) { pod[e.target.id.slice(4)] = e.target.value; pod.limit = 50; refreshList(); }
   if (e.target.id === 'q') { query = e.target.value; limit = 150; $('#results').innerHTML = results(); paintIcons(); }
   if (e.target.id === 'dlUrl') dl.url = e.target.value;
   if (e.target.dataset.key) Settings.set(e.target.dataset.key, e.target.value.trim());
@@ -1379,7 +1384,7 @@ document.addEventListener('input', e => {
 document.addEventListener('change', e => {
   const id = e.target.id;
   if (id === 'podSort') pod.sort = e.target.value;
-  else if (id.startsWith('pod_') && id.slice(4) in FACETS) pod[id.slice(4)] = e.target.value;
+  else if (id === 'pod_prog') pod.prog = e.target.value;
   else return;
   pod.limit = 50; render();
 });
