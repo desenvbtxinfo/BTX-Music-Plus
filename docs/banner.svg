@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 320" width="1280" height="320" role="img" aria-label="BTX Music +">
+<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0F1117"/><stop offset="1" stop-color="#4A1530"/></linearGradient></defs>
+<rect width="1280" height="320" rx="24" fill="url(#g)"/>
+<rect x="80" y="86" width="12" height="148" rx="6" fill="#FF5C8A"/>
+<text x="124" y="168" font-family="Segoe UI,Roboto,Helvetica,Arial,sans-serif" font-size="82" font-weight="800" fill="#FFFFFF">BTX Music +</text>
+<text x="126" y="222" font-family="Segoe UI,Roboto,Helvetica,Arial,sans-serif" font-size="30" fill="#C9CEDD">Player de MP3 com biblioteca, playlists, podcasts e download por link</text>
+</svg>
