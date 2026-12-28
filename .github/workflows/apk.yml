@@ -2,6 +2,8 @@ name: Gerar APK
 on:
   push:
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -20,3 +22,15 @@ jobs:
         with:
           name: BTX-Music-Plus-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+      # Publica o APK numa Release, com link direto para baixar no celular.
+      - if: github.ref == 'refs/heads/claude/filtros-nerdcast-na-hora' || github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSAO=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts)
+          cp app/build/outputs/apk/debug/app-debug.apk "BTX-Music-Plus-$VERSAO.apk"
+          if gh release view "v$VERSAO" >/dev/null 2>&1; then
+            echo "A versão $VERSAO já foi publicada"
+          else
+            gh release create "v$VERSAO" "BTX-Music-Plus-$VERSAO.apk" --target "$GITHUB_SHA" --title "BTX Music + $VERSAO" --notes "NerdCast: filtros de participante, tema e ano aparecem na hora."
+          fi
